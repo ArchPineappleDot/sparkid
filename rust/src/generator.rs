@@ -23,9 +23,15 @@ const COUNTER_CHAR_COUNT: usize = 6;
 const RANDOM_CHAR_COUNT: usize = 7;
 const ID_LENGTH: usize = TIMESTAMP_CHAR_COUNT + COUNTER_CHAR_COUNT + RANDOM_CHAR_COUNT;
 
-// How many 6-bit candidates to draw per batch. After rejection sampling,
-// ~90.6% survive (58/64), yielding ~14848 valid chars (~2121 IDs).
+// How many 6-bit candidates to draw per batch once a generator is warm. After
+// rejection sampling, ~90.6% survive (58/64), yielding ~14848 valid chars
+// (~2121 IDs).
 const RANDOM_BATCH_SIZE: usize = 16384;
+// A fresh generator's first batch is small and each refill doubles it up to
+// RANDOM_BATCH_SIZE, so short-lived generators (and threads using
+// SparkId::new) don't pay for ~2000 IDs of randomness to emit a handful.
+// 256 candidates yield ~232 indices (~33 IDs).
+const INITIAL_RANDOM_BATCH_SIZE: usize = 256;
 
 // Each candidate needs only 6 random bits, so every 3 RNG bytes (24 bits) are
 // split into 4 candidates instead of spending a whole byte (and discarding 2
@@ -36,14 +42,14 @@ const CANDIDATE_MASK: u32 = (1 << BITS_PER_CANDIDATE) - 1;
 const RAW_BYTES_PER_CHUNK: usize = 3;
 const RAW_BITS_PER_CHUNK: u32 = RAW_BYTES_PER_CHUNK as u32 * u8::BITS;
 const CANDIDATES_PER_CHUNK: usize = (RAW_BITS_PER_CHUNK / BITS_PER_CANDIDATE) as usize;
-const RAW_BATCH_SIZE: usize = RANDOM_BATCH_SIZE / CANDIDATES_PER_CHUNK * RAW_BYTES_PER_CHUNK;
-// Every raw bit lands in exactly one candidate, and the batch is a whole
+// Every raw bit lands in exactly one candidate, and every batch is a whole
 // number of chunks.
 const _: () = assert!(RAW_BITS_PER_CHUNK % BITS_PER_CANDIDATE == 0);
 const _: () = assert!(RANDOM_BATCH_SIZE % CANDIDATES_PER_CHUNK == 0);
+const _: () = assert!(INITIAL_RANDOM_BATCH_SIZE % CANDIDATES_PER_CHUNK == 0);
 // After a refill, generate_at() reads RANDOM_CHAR_COUNT indices from position 0
-// unchecked; the buffer must be at least that long.
-const _: () = assert!(RANDOM_BATCH_SIZE >= RANDOM_CHAR_COUNT);
+// unchecked; the smallest (first) batch's buffer must be at least that long.
+const _: () = assert!(INITIAL_RANDOM_BATCH_SIZE >= RANDOM_CHAR_COUNT);
 
 // Index-space constants (indices 0-57 into the Base58 alphabet)
 const FIRST_INDEX: u8 = 0;
@@ -685,7 +691,11 @@ pub struct IdGenerator {
     random_buffer: Box<[u8]>,
     random_count: usize,
     random_position: usize,
-    // Raw buffer for random byte generation — avoids allocation on each refill
+    // Candidates to draw on the next refill: starts at INITIAL_RANDOM_BATCH_SIZE
+    // and doubles per refill up to RANDOM_BATCH_SIZE.
+    random_batch_size: usize,
+    // Raw buffer for random byte generation — reused across refills once the
+    // batch size stops growing
     raw_buffer: Box<[u8]>,
     // Userspace CSPRNG (ChaCha12, seeded from OS entropy)
     rng: StdRng,
@@ -704,6 +714,7 @@ impl IdGenerator {
             random_buffer: vec![0u8; 0].into_boxed_slice(),
             random_count: 0,
             random_position: 0,
+            random_batch_size: INITIAL_RANDOM_BATCH_SIZE,
             raw_buffer: vec![0u8; 0].into_boxed_slice(),
             rng: StdRng::from_os_rng(),
         }
@@ -797,8 +808,8 @@ impl IdGenerator {
         // SAFETY: position + RANDOM_CHAR_COUNT <= random_buffer.len(). If the
         // check above passed without a refill, it is <= random_count, which
         // refill_random() never sets above random_buffer.len(). If it
-        // refilled, position is 0 and random_buffer.len() is
-        // RANDOM_BATCH_SIZE (>= RANDOM_CHAR_COUNT).
+        // refilled, position is 0 and random_buffer.len() is the batch just
+        // drawn, at least INITIAL_RANDOM_BATCH_SIZE (>= RANDOM_CHAR_COUNT).
         let random = unsafe {
             self.random_buffer
                 .get_unchecked(position..position + RANDOM_CHAR_COUNT)
@@ -886,27 +897,33 @@ impl IdGenerator {
 
     #[cold]
     fn refill_random(&mut self) {
-        // Lazy allocation: buffers start empty and are sized on first refill,
-        // so a generator that is constructed but never used pays no buffer cost.
-        if self.raw_buffer.is_empty() {
-            self.raw_buffer = vec![0u8; RAW_BATCH_SIZE].into_boxed_slice();
-            self.random_buffer = vec![0u8; RANDOM_BATCH_SIZE].into_boxed_slice();
+        // Lazy allocation: buffers start empty and grow with the batch size
+        // (at most once per ramp step), so a generator that is constructed but
+        // never used pays no buffer cost and a short-lived one never zeroes the
+        // full-size buffers.
+        let batch_size = self.random_batch_size;
+        let raw_size = batch_size / CANDIDATES_PER_CHUNK * RAW_BYTES_PER_CHUNK;
+        if self.raw_buffer.len() < raw_size {
+            self.raw_buffer = vec![0u8; raw_size].into_boxed_slice();
+            self.random_buffer = vec![0u8; batch_size].into_boxed_slice();
         }
-        self.rng.fill_bytes(&mut self.raw_buffer);
+        let raw_batch = &mut self.raw_buffer[..raw_size];
+        self.rng.fill_bytes(raw_batch);
         let mut count = 0;
-        for chunk in self.raw_buffer.chunks_exact(RAW_BYTES_PER_CHUNK) {
+        for chunk in raw_batch.chunks_exact(RAW_BYTES_PER_CHUNK) {
             let word = random_chunk_word(chunk);
             for index in 0..CANDIDATES_PER_CHUNK {
                 let value = random_candidate(word, index);
                 // Branchless: always write, only advance count when valid.
                 // Avoids branch mispredictions (~9.4% reject rate).
                 // In bounds because count never exceeds the number of
-                // candidates examined so far (< RANDOM_BATCH_SIZE).
+                // candidates examined so far (< batch_size <= RANDOM_BATCH_SIZE).
                 self.random_buffer[count] = value;
                 count += (value < BASE_USIZE as u8) as usize;
             }
         }
         self.random_count = count;
+        self.random_batch_size = (batch_size * 2).min(RANDOM_BATCH_SIZE);
         self.random_position = 0;
     }
 

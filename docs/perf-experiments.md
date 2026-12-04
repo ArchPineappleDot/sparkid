@@ -149,6 +149,13 @@ make `RANDOM_BATCH_SIZE` the single source of truth the test reads from, and
 treat it as a memory-vs-refill-frequency knob (keep 16384 for low thread counts;
 8192 only when per-thread memory dominates).
 
+> **Since then:** the batch now ramps up per generator, from
+> `INITIAL_RANDOM_BATCH_SIZE` (256) and doubling each refill to
+> `RANDOM_BATCH_SIZE`, so a fresh generator's first ID doesn't pay for a full
+> 12 KB fill and 28 KB of zeroed buffers (first ID ~15 µs → ~1.3 µs). Tests now
+> read both sizes from the constants (in the `cfg(test)` module), so
+> `RANDOM_BATCH_SIZE` is the single source of truth this entry asked for.
+
 ### JS — single `fromCharCode(21)` emit (two variants)
 
 **Idea.** The hot path returns `prefixPlusCounterHead + fromCharCode(8 chars)`,

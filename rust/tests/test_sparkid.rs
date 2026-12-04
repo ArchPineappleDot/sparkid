@@ -826,6 +826,8 @@ fn test_next_id_at_encodes_timestamp() {
 
 #[test]
 fn test_next_id_at_monotonic_same_ms() {
+    // 10,000 same-ms IDs also run a fresh generator through every random
+    // batch ramp step into steady state.
     let mut gen = IdGenerator::new();
     let ts = current_time_ms() + 200_000;
     let ids: Vec<SparkId> = (0..10_000).map(|_| gen.next_id_at(ts)).collect();

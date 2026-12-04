@@ -233,6 +233,11 @@ fn test_refill_produces_valid_chars() {
 #[test]
 fn test_expected_yield() {
     let mut generator = IdGenerator::new();
+    // Ramp up to a full-size batch so the ratio is measured on
+    // RANDOM_BATCH_SIZE candidates (small batches are too noisy for the band).
+    while generator.random_batch_size < RANDOM_BATCH_SIZE {
+        generator.refill_random();
+    }
     generator.refill_random();
     // 58 of 64 candidates (~0.906) are accepted on average.
     const EXPECTED_YIELD: core::ops::Range<f64> = 0.80..0.98;
@@ -241,4 +246,25 @@ fn test_expected_yield() {
         EXPECTED_YIELD.contains(&ratio),
         "unexpected yield ratio: {ratio}"
     );
+}
+
+#[test]
+fn test_random_batch_ramps_up() {
+    // A fresh generator starts with a small batch (cheap first ID) and
+    // doubles each refill until it reaches the full batch size, then stays.
+    // Buffers grow with the batch rather than being allocated full-size.
+    let mut generator = IdGenerator::new();
+    let mut expected = INITIAL_RANDOM_BATCH_SIZE;
+    assert!(expected < RANDOM_BATCH_SIZE);
+    while expected < RANDOM_BATCH_SIZE {
+        assert_eq!(generator.random_batch_size, expected);
+        generator.refill_random();
+        assert_eq!(generator.random_buffer.len(), expected);
+        expected *= 2;
+    }
+    for _ in 0..3 {
+        generator.refill_random();
+        assert_eq!(generator.random_buffer.len(), RANDOM_BATCH_SIZE);
+        assert_eq!(generator.random_batch_size, RANDOM_BATCH_SIZE);
+    }
 }

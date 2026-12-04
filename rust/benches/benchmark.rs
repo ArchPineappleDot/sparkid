@@ -82,6 +82,14 @@ fn bench_thread_local(c: &mut Criterion) {
     });
 }
 
+// Cold-start cost: a fresh generator's first ID (includes OS-entropy seeding
+// and the first random refill). Matters for short-lived generators/threads.
+fn bench_first_id(c: &mut Criterion) {
+    c.bench_function("sparkid::IdGenerator first id", |b| {
+        b.iter(|| IdGenerator::new().next_id())
+    });
+}
+
 fn bench_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("id_generators");
 
@@ -244,5 +252,5 @@ fn bench_from_bytes(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, bench_generator, bench_thread_local, bench_webserver, bench_parse, bench_from_u128, bench_from_bytes, bench_comparison);
+criterion_group!(benches, bench_generator, bench_thread_local, bench_first_id, bench_webserver, bench_parse, bench_from_u128, bench_from_bytes, bench_comparison);
 criterion_main!(benches);
