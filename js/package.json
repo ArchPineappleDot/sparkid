@@ -6,14 +6,24 @@
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.js"
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
     },
     "./binary": {
-      "types": "./dist/binary.d.ts",
-      "import": "./dist/binary.mjs",
-      "require": "./dist/binary.js"
+      "import": {
+        "types": "./dist/binary.d.mts",
+        "default": "./dist/binary.mjs"
+      },
+      "require": {
+        "types": "./dist/binary.d.ts",
+        "default": "./dist/binary.js"
+      }
     }
   },
   "files": [
