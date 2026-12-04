@@ -14,8 +14,8 @@ const DECODE = new Uint8Array(128).fill(INVALID_INDEX);
 for (let i = 0; i < BASE; i++) DECODE[ALPHABET.charCodeAt(i)] = i;
 
 // Forward lookup: Base58 index (0-57) -> character code, 0 for invalid (58-63).
-// Used for both encoding and validation: valid char codes are all >= 49,
-// so (code - 1) is non-negative for valid and -1 for invalid (0).
+// Used for both encoding and validation: every valid char code is non-zero
+// (>= 49), so a 0 from this table marks an invalid index.
 const ENCODE = new Uint8Array(64);
 for (let i = 0; i < BASE; i++) ENCODE[i] = ALPHABET.charCodeAt(i);
 
@@ -158,27 +158,27 @@ export function fromBytes(bytes: Uint8Array): string {
     throw new RangeError("non-zero padding bits in binary SparkId");
   }
 
-  const a0 = (bytes[0] >>> 2) & INDEX_MASK;
+  const a0 = bytes[0] >>> 2;
   const a1 = ((bytes[0] & 0x3) << 4) | (bytes[1] >>> 4);
   const a2 = ((bytes[1] & 0xf) << 2) | (bytes[2] >>> 6);
   const a3 = bytes[2] & INDEX_MASK;
-  const a4 = (bytes[3] >>> 2) & INDEX_MASK;
+  const a4 = bytes[3] >>> 2;
   const a5 = ((bytes[3] & 0x3) << 4) | (bytes[4] >>> 4);
   const a6 = ((bytes[4] & 0xf) << 2) | (bytes[5] >>> 6);
   const a7 = bytes[5] & INDEX_MASK;
-  const a8 = (bytes[6] >>> 2) & INDEX_MASK;
+  const a8 = bytes[6] >>> 2;
   const a9 = ((bytes[6] & 0x3) << 4) | (bytes[7] >>> 4);
   const a10 = ((bytes[7] & 0xf) << 2) | (bytes[8] >>> 6);
   const a11 = bytes[8] & INDEX_MASK;
-  const a12 = (bytes[9] >>> 2) & INDEX_MASK;
+  const a12 = bytes[9] >>> 2;
   const a13 = ((bytes[9] & 0x3) << 4) | (bytes[10] >>> 4);
   const a14 = ((bytes[10] & 0xf) << 2) | (bytes[11] >>> 6);
   const a15 = bytes[11] & INDEX_MASK;
-  const a16 = (bytes[12] >>> 2) & INDEX_MASK;
+  const a16 = bytes[12] >>> 2;
   const a17 = ((bytes[12] & 0x3) << 4) | (bytes[13] >>> 4);
   const a18 = ((bytes[13] & 0xf) << 2) | (bytes[14] >>> 6);
   const a19 = bytes[14] & INDEX_MASK;
-  const a20 = (bytes[15] >>> TAIL_SHIFT) & INDEX_MASK;
+  const a20 = bytes[15] >>> TAIL_SHIFT;
 
   const e = ENCODE;
   const e0 = e[a0];
