@@ -185,7 +185,9 @@ pub struct ParseSparkIdError {
 #[allow(clippy::enum_variant_names)]
 enum ParseErrorKind {
     InvalidLength(usize),
-    InvalidChar { byte: u8, position: usize },
+    /// `position` is a byte offset, which equals the character index because
+    /// every character before the first invalid one is single-byte ASCII.
+    InvalidChar { character: char, position: usize },
     InvalidBinaryIndex { value: u8, byte_position: usize },
     InvalidPadding,
 }
@@ -196,11 +198,13 @@ impl fmt::Display for ParseSparkIdError {
             ParseErrorKind::InvalidLength(length) => {
                 write!(f, "invalid SparkId length: expected 21, got {length}")
             }
-            ParseErrorKind::InvalidChar { byte, position } => {
+            ParseErrorKind::InvalidChar {
+                character,
+                position,
+            } => {
                 write!(
                     f,
-                    "invalid character '{}' at position {position} in SparkId",
-                    *byte as char
+                    "invalid character '{character}' at position {position} in SparkId"
                 )
             }
             ParseErrorKind::InvalidBinaryIndex {
@@ -511,17 +515,37 @@ fn id_bytes(input: &str) -> Result<&[u8; ID_LENGTH], ParseSparkIdError> {
     })
 }
 
-/// Decode one ID character to its Base58 index, or report it as invalid at
-/// `position`.
+/// Decode one ID byte to its Base58 index, or report the character of `input`
+/// at byte offset `position` as invalid.
 #[inline(always)]
-fn decode_char(byte: u8, position: usize) -> Result<u8, ParseSparkIdError> {
+fn decode_char(input: &str, byte: u8, position: usize) -> Result<u8, ParseSparkIdError> {
     let index = DECODE[byte as usize];
     if index == INVALID_INDEX {
-        return Err(ParseSparkIdError {
-            kind: ParseErrorKind::InvalidChar { byte, position },
-        });
+        return Err(invalid_char(input, position));
     }
     Ok(index)
+}
+
+/// Build the error for the first invalid character, which starts at byte
+/// offset `position` of `input`.
+///
+/// Every byte before `position` decoded as Base58, whose alphabet is all
+/// ASCII, so those bytes are single-byte chars and `position` is a char
+/// boundary. Reading the full char (not `byte as char`)
+/// names a multi-byte UTF-8 character correctly instead of its Latin-1
+/// reading of the lead byte.
+#[cold]
+fn invalid_char(input: &str, position: usize) -> ParseSparkIdError {
+    let character = input[position..]
+        .chars()
+        .next()
+        .expect("position is a char boundary inside input");
+    ParseSparkIdError {
+        kind: ParseErrorKind::InvalidChar {
+            character,
+            position,
+        },
+    }
 }
 
 impl FromStr for SparkId {
@@ -547,10 +571,10 @@ impl FromStr for SparkId {
         let last_position = ID_LENGTH - 1;
         let mut value: u128 = 0;
         for (position, &byte) in bytes[..last_position].iter().enumerate() {
-            value = (value << 6) | decode_char(byte, position)? as u128;
+            value = (value << 6) | decode_char(s, byte, position)? as u128;
         }
         // Last index + 2 padding bits
-        let index = decode_char(bytes[last_position], last_position)?;
+        let index = decode_char(s, bytes[last_position], last_position)?;
         value = (value << 8) | (index as u128) << 2;
         Ok(SparkId(value))
     }
@@ -586,7 +610,7 @@ impl FromStr for SparkIdStr {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let bytes = id_bytes(s)?;
         for (position, &byte) in bytes.iter().enumerate() {
-            decode_char(byte, position)?;
+            decode_char(s, byte, position)?;
         }
         Ok(SparkIdStr(*bytes))
     }

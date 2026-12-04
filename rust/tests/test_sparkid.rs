@@ -803,6 +803,25 @@ fn test_parse_invalid_char_special() {
 }
 
 #[test]
+fn test_parse_invalid_char_multi_byte_utf8() {
+    // 21 bytes total; the error must name the full UTF-8 character, not the
+    // Latin-1 reading of its lead byte ('é' → 'Ã', '€' → 'â').
+    let cases = [
+        (format!("é{}", "1".repeat(19)), 'é', 0),
+        (format!("1€{}", "1".repeat(17)), '€', 1),
+        (format!("{}😀", "1".repeat(17)), '😀', 17),
+    ];
+    for (input, character, position) in cases {
+        assert_eq!(input.len(), 21);
+        let expected = format!("invalid character '{character}' at position {position} in SparkId");
+        let error = input.parse::<SparkId>().unwrap_err();
+        assert_eq!(error.to_string(), expected);
+        let error = input.parse::<sparkid::SparkIdStr>().unwrap_err();
+        assert_eq!(error.to_string(), expected);
+    }
+}
+
+#[test]
 fn test_parse_reports_first_invalid_char() {
     // Several different bad chars: the error must name the earliest by
     // position. 'l' is the largest byte of the four, so a parser that picked
