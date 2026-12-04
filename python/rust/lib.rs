@@ -5,7 +5,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString};
 
-use sparkid::{IdGenerator, SparkId, MAX_TIMESTAMP};
+use sparkid::{IdGenerator, ParseSparkIdError, SparkId, MAX_TIMESTAMP};
 
 /// Length of a SparkId's binary form, in bytes.
 const BINARY_LENGTH: usize = 16;
@@ -68,8 +68,11 @@ fn with_local_generator<T>(operation: impl FnOnce(&mut IdGenerator) -> T) -> T {
 }
 
 /// Map a SparkId parse error to Python's `ValueError`.
-#[inline]
-fn to_value_error(error: impl std::fmt::Display) -> PyErr {
+///
+/// `#[inline(always)]` makes each caller compile to the same machine code as a
+/// hand-written `map_err` closure (a plain `#[inline]` generic got outlined).
+#[inline(always)]
+fn to_value_error(error: ParseSparkIdError) -> PyErr {
     PyValueError::new_err(error.to_string())
 }
 
