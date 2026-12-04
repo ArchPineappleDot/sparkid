@@ -88,12 +88,6 @@ class TestTimestampEncoding:
         decoded = _decode_timestamp(id_[:8])
         assert before <= decoded <= after
 
-    def test_prefix_round_trips_through_decode(self):
-        id_ = generate_id()
-        decoded = _decode_timestamp(id_[:8])
-        ts_now = int(time.time() * 1000)
-        assert abs(decoded - ts_now) < 100
-
     def test_prefix_increases_across_milliseconds(self):
         gen = IdGenerator()
         id_a = gen()
@@ -123,6 +117,7 @@ class TestTimestampEncoding:
         gen = IdGenerator()
 
         id_ = gen.generate_at(0)
+        assert len(id_) == 21
         assert id_[:8] == "1" * 8
 
         gen2 = IdGenerator()
@@ -146,13 +141,6 @@ class TestTimestampEncoding:
             encoded = id_[:8]
             assert encoded > prev, f"Not monotonic at offset {offset}"
             prev = encoded
-
-    def test_encode_round_trip(self):
-        gen = IdGenerator()
-        ts = int(time.time() * 1000)
-        id_ = gen.generate_at(ts)
-        encoded = id_[:8]
-        assert _decode_timestamp(encoded) == ts
 
     def test_encode_digit_boundaries(self):
         """Verify monotonicity across Base58 digit rollover boundaries."""
@@ -181,26 +169,18 @@ class TestTimestampEncoding:
 
 
 class TestTimestampValidation:
-    def test_encode_timestamp_zero(self):
-        gen = IdGenerator()
-        id_ = gen.generate_at(0)
-        assert id_[:8] == "1" * 8
-
     def test_encode_timestamp_max(self):
         gen = IdGenerator()
         id_ = gen.generate_at(MAX_TIMESTAMP)
+        assert len(id_) == 21
         assert id_[:8] == "z" * 8
 
     def test_encode_timestamp_negative_raises(self):
-        import pytest
-
         gen = IdGenerator()
         with pytest.raises(ValueError, match="Timestamp out of range"):
             gen.generate_at(-1)
 
     def test_encode_timestamp_above_max_raises(self):
-        import pytest
-
         gen = IdGenerator()
         with pytest.raises(ValueError, match="Timestamp out of range"):
             gen.generate_at(MAX_TIMESTAMP + 1)
@@ -228,11 +208,6 @@ class TestCounterMonotonicity:
         for i in range(1, len(ids)):
             assert ids[i][8:14] > ids[i - 1][8:14]
 
-    def test_sort_order_matches_generation_order(self):
-        gen = IdGenerator()
-        ids = [gen() for _ in range(10_000)]
-        assert ids == sorted(ids)
-
     def test_counter_randomly_seeded_each_ms(self):
         """Counter starting value should differ across milliseconds."""
         gen = IdGenerator()
@@ -245,27 +220,6 @@ class TestCounterMonotonicity:
 
 
 class TestCounterCarry:
-    def test_single_carry(self):
-        """Counter tail overflow propagates to counter head."""
-        gen = IdGenerator()
-        # Generate many IDs at the same ms to force counter increments
-        ts = int(time.time() * 1000) + 100_000
-        ids = [gen.generate_at(ts) for _ in range(60)]
-        # After 58 IDs, the counter tail wraps and head increments
-        counters = [id_[8:14] for id_ in ids]
-        for i in range(1, len(counters)):
-            assert counters[i] > counters[i - 1]
-
-    def test_cascading_carry(self):
-        """Multiple carry propagations maintain monotonicity."""
-        gen = IdGenerator()
-        ts = int(time.time() * 1000) + 200_000
-        # Generate enough to cross multiple carry boundaries
-        ids = [gen.generate_at(ts) for _ in range(200)]
-        counters = [id_[8:14] for id_ in ids]
-        for i in range(1, len(counters)):
-            assert counters[i] > counters[i - 1]
-
     def test_full_overflow_bumps_timestamp(self):
         """When counter fully overflows, timestamp is bumped forward."""
         gen = IdGenerator()
@@ -284,22 +238,6 @@ class TestCounterCarry:
         for id_ in ids:
             assert len(id_) == 21
             assert set(id_) <= VALID_CHARS
-
-    def test_carry_maintains_monotonicity(self):
-        """Generate IDs that force carry and verify order is preserved."""
-        gen = IdGenerator()
-        ids = [gen() for _ in range(200)]
-        for i in range(1, len(ids)):
-            assert ids[i] > ids[i - 1]
-
-    def test_carry_observable_in_burst(self):
-        """Within one ms, 200 IDs cross multiple carry events (58 values per tail)."""
-        gen = IdGenerator()
-        ids = [gen() for _ in range(200)]
-        ts = ids[0][:8]
-        same_ts = [id_ for id_ in ids if id_[:8] == ts]
-        for i in range(1, len(same_ts)):
-            assert same_ts[i][8:14] > same_ts[i - 1][8:14]
 
 
 # ---------------------------------------------------------------------------
@@ -419,45 +357,6 @@ class TestRandomTail:
                 counts[ch] += 1
         ratio = max(counts.values()) / min(counts.values())
         assert ratio < 1.05, f"max/min ratio {ratio:.4f} suggests bias"
-
-
-# ---------------------------------------------------------------------------
-# Rejection sampling internals
-# ---------------------------------------------------------------------------
-
-
-class TestRejectionSampling:
-    def test_random_chars_are_valid(self):
-        """All random tail characters must be from the Base58 alphabet."""
-        gen = IdGenerator()
-        for _ in range(1000):
-            id_ = gen()
-            for ch in id_[14:]:
-                assert ch in VALID_CHARS
-
-    def test_random_tail_length(self):
-        """Random tail is always exactly 7 characters."""
-        gen = IdGenerator()
-        for _ in range(1000):
-            id_ = gen()
-            assert len(id_[14:]) == 7
-
-    def test_random_chars_vary(self):
-        """Random tail characters should vary across IDs."""
-        gen = IdGenerator()
-        tails = set()
-        for _ in range(100):
-            tails.add(gen()[14:])
-        assert len(tails) == 100
-
-    def test_expected_coverage(self):
-        """All 58 chars should appear in random tails with enough samples."""
-        gen = IdGenerator()
-        seen: set[str] = set()
-        for _ in range(10_000):
-            for ch in gen()[14:]:
-                seen.add(ch)
-        assert len(seen) == 58
 
 
 # ---------------------------------------------------------------------------
@@ -610,15 +509,6 @@ class TestForkSafety:
         assert len(id_) == 21
         assert set(id_) <= VALID_CHARS
 
-    def test_reset_then_generate_produces_valid_ids(self):
-        gen = IdGenerator()
-        for _ in range(100):
-            gen()
-        gen.reset()
-        id_ = gen()
-        assert len(id_) == 21
-        assert set(id_) <= VALID_CHARS
-
     def test_after_fork_resets_all_generators(self):
         gen1 = IdGenerator()
         gen2 = IdGenerator()
@@ -757,8 +647,6 @@ class TestExtractTimestamp:
         assert extract_timestamp_ms(id_) == known_ms
 
     def test_wrong_length_raises(self):
-        import pytest
-
         with pytest.raises(ValueError):
             extract_timestamp_ms("abc")
         with pytest.raises(ValueError):
@@ -767,8 +655,6 @@ class TestExtractTimestamp:
             extract_timestamp_ms("1" * 22)
 
     def test_invalid_chars_raises(self):
-        import pytest
-
         with pytest.raises(ValueError):
             extract_timestamp_ms("0" + "1" * 20)
         with pytest.raises(ValueError):
@@ -832,8 +718,6 @@ class TestToFromBytes:
 
 class TestToBytesValidation:
     def test_wrong_length(self):
-        import pytest
-
         with pytest.raises(ValueError):
             to_bytes("abc")
         with pytest.raises(ValueError):
@@ -844,8 +728,6 @@ class TestToBytesValidation:
             to_bytes("")
 
     def test_invalid_characters(self):
-        import pytest
-
         with pytest.raises(ValueError):
             to_bytes("0" + "1" * 20)
         with pytest.raises(ValueError):
@@ -860,8 +742,6 @@ class TestToBytesValidation:
             to_bytes(" " + "1" * 20)
 
     def test_non_ascii_characters(self):
-        import pytest
-
         with pytest.raises(ValueError):
             to_bytes("ñ" + "1" * 20)
         with pytest.raises(ValueError):
@@ -872,8 +752,6 @@ class TestToBytesValidation:
 
 class TestFromBytesValidation:
     def test_wrong_length(self):
-        import pytest
-
         with pytest.raises(ValueError):
             from_bytes(b"\x00" * 15)
         with pytest.raises(ValueError):
@@ -882,16 +760,12 @@ class TestFromBytesValidation:
             from_bytes(b"")
 
     def test_out_of_range_index(self):
-        import pytest
-
         bad = bytearray(16)
         bad[0] = 0xFF  # first 6-bit index = 63, which is >= 58
         with pytest.raises(ValueError):
             from_bytes(bytes(bad))
 
     def test_non_zero_padding(self):
-        import pytest
-
         sparkid = "1" * 21
         binary = bytearray(to_bytes(sparkid))
         binary[15] = binary[15] | 0x01  # set lowest bit
@@ -905,47 +779,12 @@ class TestFromBytesValidation:
 
 
 class TestGenerateAt:
-    def test_valid_format_length(self):
-        gen = IdGenerator()
-        ts = int(time.time() * 1000)
-        for _ in range(100):
-            id_ = gen.generate_at(ts)
-            assert len(id_) == 21
-
-    def test_valid_format_charset(self):
-        gen = IdGenerator()
-        ts = int(time.time() * 1000)
-        for _ in range(100):
-            id_ = gen.generate_at(ts)
-            assert set(id_) <= VALID_CHARS
-
-    def test_timestamp_encoding_int(self):
-        gen = IdGenerator()
-        ts = int(time.time() * 1000)
-        id_ = gen.generate_at(ts)
-        decoded = _decode_timestamp(id_[:8])
-        assert decoded == ts
-
-    def test_monotonicity_same_ms(self):
-        gen = IdGenerator()
-        ts = int(time.time() * 1000)
-        ids = [gen.generate_at(ts) for _ in range(100)]
-        for i in range(1, len(ids)):
-            assert ids[i] > ids[i - 1]
-
     def test_monotonicity_across_ms(self):
         gen = IdGenerator()
         ts = int(time.time() * 1000)
         ids = [gen.generate_at(ts + i) for i in range(100)]
         for i in range(1, len(ids)):
             assert ids[i] > ids[i - 1]
-
-    def test_clock_regression_preserves_monotonicity(self):
-        gen = IdGenerator()
-        ts = int(time.time() * 1000)
-        id_future = gen.generate_at(ts + 1000)
-        id_past = gen.generate_at(ts)  # earlier timestamp
-        assert id_past > id_future  # still monotonically increasing
 
     def test_int_input_works(self):
         gen = IdGenerator()
@@ -956,27 +795,11 @@ class TestGenerateAt:
         assert decoded == ts
 
     def test_negative_int_raises_valueerror(self):
+        """Range check still rejects -1 on a generator that already has state."""
         gen = IdGenerator()
         gen.generate_at(1_000_000)
         with pytest.raises(ValueError, match="Timestamp out of range"):
             gen.generate_at(-1)
-
-    def test_exceeds_max_timestamp_raises_valueerror(self):
-        gen = IdGenerator()
-        with pytest.raises(ValueError):
-            gen.generate_at(MAX_TIMESTAMP + 1)
-
-    def test_max_timestamp_succeeds(self):
-        gen = IdGenerator()
-        id_ = gen.generate_at(MAX_TIMESTAMP)
-        assert len(id_) == 21
-
-    def test_zero_timestamp_succeeds(self):
-        gen = IdGenerator()
-        id_ = gen.generate_at(0)
-        assert len(id_) == 21
-        decoded = _decode_timestamp(id_[:8])
-        assert decoded == 0
 
 
 class TestGenerateIdAtModuleLevel:
