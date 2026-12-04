@@ -68,21 +68,28 @@ function verify(): void {
 
 // --- Core benchmarking ---
 
-function benchCandidate(
-  generate: () => string,
+interface Measurement {
+  medianUs: number;
+  medianThroughput: number;
+}
+
+/**
+ * Times `runCalls(ITERATIONS)` over TRIALS trials after a warmup of
+ * `runCalls(WARMUP)`, and reports the median per-call cost. The caller owns
+ * the inner loop so operations that need per-call input (e.g. `toBytes(ids[i])`)
+ * are timed the same way as zero-argument generators.
+ */
+function measure(
+  runCalls: (count: number) => void,
   verbose = false,
-): { medianUs: number; medianThroughput: number } {
-  for (let i = 0; i < WARMUP; i++) {
-    generate();
-  }
+): Measurement {
+  runCalls(WARMUP);
 
   const results: number[] = [];
 
   for (let trial = 0; trial < TRIALS; trial++) {
     const start = process.hrtime.bigint();
-    for (let i = 0; i < ITERATIONS; i++) {
-      generate();
-    }
+    runCalls(ITERATIONS);
     const elapsedNs = Number(process.hrtime.bigint() - start);
 
     const perCallUs = elapsedNs / ITERATIONS / 1_000;
@@ -99,6 +106,17 @@ function benchCandidate(
   results.sort((a, b) => a - b);
   const medianUs = results[Math.floor(results.length / 2)];
   return { medianUs, medianThroughput: Math.round(1_000_000 / medianUs) };
+}
+
+function benchCandidate(
+  generate: () => string,
+  verbose = false,
+): Measurement {
+  return measure((count) => {
+    for (let i = 0; i < count; i++) {
+      generate();
+    }
+  }, verbose);
 }
 
 // --- Single-generator benchmark ---
@@ -130,49 +148,29 @@ function benchmarkBinary(): void {
   console.log("=== Binary Encoding ===");
   console.log();
 
-  // Pre-generate IDs for toBytes benchmark
+  // Pre-generate IDs for toBytes benchmark.
+  // Warmup indexes ids directly, so this relies on WARMUP <= ITERATIONS.
   const ids = Array.from({ length: ITERATIONS }, () => generateId());
 
   // Pre-generate binary for fromBytes benchmark
   const binaries = ids.map(toBytes);
 
-  // Warm up
-  for (let i = 0; i < WARMUP; i++) {
-    toBytes(ids[i % ids.length]);
-    fromBytes(binaries[i % binaries.length]);
-  }
-
-  // Benchmark toBytes
-  const toBytesResults: number[] = [];
-  for (let trial = 0; trial < TRIALS; trial++) {
-    const start = process.hrtime.bigint();
-    for (let i = 0; i < ITERATIONS; i++) {
+  const toBytesResult = measure((count) => {
+    for (let i = 0; i < count; i++) {
       toBytes(ids[i]);
     }
-    const elapsedNs = Number(process.hrtime.bigint() - start);
-    toBytesResults.push(elapsedNs / ITERATIONS / 1_000);
-  }
-  toBytesResults.sort((a, b) => a - b);
-  const toBytesMedian = toBytesResults[Math.floor(toBytesResults.length / 2)];
+  });
   console.log(
-    `  toBytes:   ${toBytesMedian.toFixed(3)} µs/call  ${Math.round(1_000_000 / toBytesMedian).toLocaleString()} ops/sec`,
+    `  toBytes:   ${toBytesResult.medianUs.toFixed(3)} µs/call  ${toBytesResult.medianThroughput.toLocaleString()} ops/sec`,
   );
 
-  // Benchmark fromBytes
-  const fromBytesResults: number[] = [];
-  for (let trial = 0; trial < TRIALS; trial++) {
-    const start = process.hrtime.bigint();
-    for (let i = 0; i < ITERATIONS; i++) {
+  const fromBytesResult = measure((count) => {
+    for (let i = 0; i < count; i++) {
       fromBytes(binaries[i]);
     }
-    const elapsedNs = Number(process.hrtime.bigint() - start);
-    fromBytesResults.push(elapsedNs / ITERATIONS / 1_000);
-  }
-  fromBytesResults.sort((a, b) => a - b);
-  const fromBytesMedian =
-    fromBytesResults[Math.floor(fromBytesResults.length / 2)];
+  });
   console.log(
-    `  fromBytes: ${fromBytesMedian.toFixed(3)} µs/call  ${Math.round(1_000_000 / fromBytesMedian).toLocaleString()} ops/sec`,
+    `  fromBytes: ${fromBytesResult.medianUs.toFixed(3)} µs/call  ${fromBytesResult.medianThroughput.toLocaleString()} ops/sec`,
   );
 }
 

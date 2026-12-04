@@ -54,19 +54,23 @@ def verify() -> None:
     print("correctness: sortability OK")
 
 
-def bench_candidate(
-    generate: Callable[[], str], *, verbose: bool = False
+def measure(
+    run_calls: Callable[[int], None], *, verbose: bool = False
 ) -> tuple[float, int]:
-    """Benchmark a single generator, return (median_us, median_throughput)."""
-    for _ in range(WARMUP):
-        generate()
+    """Time ``run_calls(ITERATIONS)`` over TRIALS trials after a warmup of
+    ``run_calls(WARMUP)``; return (median_us, median_throughput).
+
+    The caller owns the inner loop so operations that need per-call input
+    (e.g. ``to_bytes(ids[i])``) are timed the same way as zero-argument
+    generators.
+    """
+    run_calls(WARMUP)
 
     results: list[float] = []
 
     for trial in range(TRIALS):
         start = time.perf_counter_ns()
-        for _ in range(ITERATIONS):
-            generate()
+        run_calls(ITERATIONS)
         elapsed_ns = time.perf_counter_ns() - start
 
         per_call_us = elapsed_ns / ITERATIONS / 1_000
@@ -83,6 +87,18 @@ def bench_candidate(
     median_us = results[len(results) // 2]
     median_throughput = round(1_000_000 / median_us)
     return median_us, median_throughput
+
+
+def bench_candidate(
+    generate: Callable[[], str], *, verbose: bool = False
+) -> tuple[float, int]:
+    """Benchmark a single generator, return (median_us, median_throughput)."""
+
+    def run_calls(count: int) -> None:
+        for _ in range(count):
+            generate()
+
+    return measure(run_calls, verbose=verbose)
 
 
 def benchmark() -> None:
@@ -268,48 +284,26 @@ def benchmark_binary() -> None:
     print("=== Binary Encoding ===")
     print()
 
-    # Pre-generate IDs for to_bytes benchmark
+    # Pre-generate IDs for to_bytes benchmark.
+    # Warmup indexes ids directly, so this relies on WARMUP <= ITERATIONS.
     ids = [generate_id() for _ in range(ITERATIONS)]
 
     # Pre-generate binary for from_bytes benchmark
     binaries = [to_bytes(id_) for id_ in ids]
 
-    # Warm up
-    for i in range(WARMUP):
-        to_bytes(ids[i % ITERATIONS])
-        from_bytes(binaries[i % ITERATIONS])
-
-    # Benchmark to_bytes
-    to_bytes_results: list[float] = []
-    for _ in range(TRIALS):
-        start = time.perf_counter_ns()
-        for i in range(ITERATIONS):
+    def run_to_bytes(count: int) -> None:
+        for i in range(count):
             to_bytes(ids[i])
-        elapsed_ns = time.perf_counter_ns() - start
-        to_bytes_results.append(elapsed_ns / ITERATIONS / 1_000)
-    to_bytes_results.sort()
-    to_bytes_median = to_bytes_results[len(to_bytes_results) // 2]
-    throughput = round(1_000_000 / to_bytes_median)
-    print(
-        f"  to_bytes:   {to_bytes_median:.3f} µs/call"
-        f"  {throughput:,} ops/sec"
-    )
 
-    # Benchmark from_bytes
-    from_bytes_results: list[float] = []
-    for _ in range(TRIALS):
-        start = time.perf_counter_ns()
-        for i in range(ITERATIONS):
+    def run_from_bytes(count: int) -> None:
+        for i in range(count):
             from_bytes(binaries[i])
-        elapsed_ns = time.perf_counter_ns() - start
-        from_bytes_results.append(elapsed_ns / ITERATIONS / 1_000)
-    from_bytes_results.sort()
-    from_bytes_median = from_bytes_results[len(from_bytes_results) // 2]
-    throughput = round(1_000_000 / from_bytes_median)
-    print(
-        f"  from_bytes: {from_bytes_median:.3f} µs/call"
-        f"  {throughput:,} ops/sec"
-    )
+
+    median_us, throughput = measure(run_to_bytes)
+    print(f"  to_bytes:   {median_us:.3f} µs/call  {throughput:,} ops/sec")
+
+    median_us, throughput = measure(run_from_bytes)
+    print(f"  from_bytes: {median_us:.3f} µs/call  {throughput:,} ops/sec")
 
 
 if __name__ == "__main__":

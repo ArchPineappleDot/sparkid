@@ -4,22 +4,12 @@ use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const ALPHABET: &str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-const BASE: usize = 58;
 
 fn current_time_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis() as u64
-}
-
-fn decode_timestamp(encoded: &str) -> u64 {
-    let mut val: u64 = 0;
-    for ch in encoded.bytes() {
-        let idx = ALPHABET.bytes().position(|b| b == ch).unwrap();
-        val = val * BASE as u64 + idx as u64;
-    }
-    val
 }
 
 /// Run correctness checks before benchmarking.
@@ -61,7 +51,7 @@ fn verify() {
     let before = current_time_ms();
     let id = gen3.next_id();
     let after = current_time_ms();
-    let decoded = decode_timestamp(&id.as_str()[..8]);
+    let decoded = id.timestamp_ms();
     assert!(
         before <= decoded && decoded <= after,
         "timestamp out of range"
