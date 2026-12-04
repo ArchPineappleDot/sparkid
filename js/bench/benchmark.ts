@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { generateId } from "../src/index";
 import { toBytes, fromBytes } from "../src/binary";
 import { writeFileSync } from "node:fs";

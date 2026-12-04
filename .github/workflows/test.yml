@@ -19,7 +19,7 @@ jobs:
           node-version: ${{ matrix.node-version }}
       - run: npm ci
         working-directory: js
-      - run: npx tsc --noEmit
+      - run: npm run typecheck
         working-directory: js
       - run: npm run lint
         working-directory: js

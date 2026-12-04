@@ -8,7 +8,9 @@ Monorepo with three independent packages (JS, Python, and Rust) implementing the
 js/          # TypeScript package (npm: sparkid)
   src/index.ts           # Single-file implementation
   tests/test_sparkid.ts  # Tests (node:test + node:assert)
+  tests/tsconfig.json    # Type-checks tests (adds Node types)
   bench/benchmark.ts     # Benchmarks + correctness checks
+  bench/tsconfig.json    # Type-checks the benchmark (adds Node types)
 python/      # Python package (PyPI: sparkid) — PyO3 native extension
   rust/lib.rs              # Rust/PyO3 native extension (hot path, built with maturin)
   src/sparkid/__init__.py  # Python subclass (fork-safety) + re-exports
@@ -28,6 +30,7 @@ rust/        # Rust crate (crates.io: sparkid)
 **JS** (`js/`):
 - `npm test` — run tests
 - `npm run build` — build with tsup (dual ESM/CJS + types)
+- `npm run typecheck` — type-check `src/`, `tests/`, and `bench/` (`npm test` runs through `tsx`, which strips types without checking them)
 - `npm run bench` — run benchmarks
 - `npm run bench:compare` — compare against uuid, nanoid, ulid
 
