@@ -3,8 +3,13 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { generateId, generateIdAt, extractTimestamp } from "../src/index.ts";
-import { MAX_TIMESTAMP } from "../src/constants.ts";
+import {
+  MAX_TIMESTAMP,
+  TIMESTAMP_CHAR_COUNT,
+  COUNTER_CHAR_COUNT,
+} from "../src/constants.ts";
 import { toBytes, fromBytes } from "../src/binary.ts";
 
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -549,6 +554,49 @@ describe("Public API", () => {
     const mod = await import("../src/binary.ts");
     const exports = Object.keys(mod);
     assert.deepEqual(exports.sort(), ["fromBytes", "toBytes"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Module copies (documents the scope of the monotonicity guarantee)
+// ---------------------------------------------------------------------------
+
+describe("Separate module copies", () => {
+  const COUNTER_END = TIMESTAMP_CHAR_COUNT + COUNTER_CHAR_COUNT;
+  const INTERLEAVED_ID_COUNT = 100;
+  const FIXED_TIMESTAMP_MS = 1_700_000_000_000;
+
+  // Each copy of the module (worker thread, ESM + CommonJS builds, nested
+  // versions) has its own generator state. Ordering is only guaranteed within
+  // one copy; the README's "Ordering guarantees" section depends on this.
+  it("each copy keeps its own counter", () => {
+    // Clearing the require cache between loads yields two independent module
+    // instances, the same situation as loading both the ESM and CJS builds.
+    const require = createRequire(import.meta.url);
+    const modulePath = require.resolve("../src/index.ts");
+    const originalCacheEntry = require.cache[modulePath];
+    const loadFreshCopy = () => {
+      delete require.cache[modulePath];
+      return require(modulePath) as typeof import("../src/index.ts");
+    };
+    const first = loadFreshCopy();
+    const second = loadFreshCopy();
+    // Restore the cache so later require() calls don't get a test copy.
+    if (originalCacheEntry) require.cache[modulePath] = originalCacheEntry;
+    else delete require.cache[modulePath];
+
+    const timestamp = new Date(FIXED_TIMESTAMP_MS);
+    // decodeTimestamp is a generic Base58 decoder, so it works for counters too.
+    const counterOf = (id: string) =>
+      decodeTimestamp(id.slice(TIMESTAMP_CHAR_COUNT, COUNTER_END));
+    const before = first.generateIdAt(timestamp);
+    for (let i = 0; i < INTERLEAVED_ID_COUNT; i++) {
+      second.generateIdAt(timestamp);
+    }
+    const after = first.generateIdAt(timestamp);
+
+    // The second copy's IDs did not advance the first copy's counter.
+    assert.equal(counterOf(after), counterOf(before) + 1);
   });
 });
 

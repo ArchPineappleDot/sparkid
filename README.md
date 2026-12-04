@@ -65,7 +65,7 @@ const id = generateId();
 
 Works in Node >= 19, browsers, Deno, Bun, and Cloudflare Workers.
 
-All IDs from `generateId()` are strictly monotonically increasing within the process. Since JavaScript is single-threaded, this means process-wide ordering with no coordination needed.
+IDs from one loaded copy of the module (typically one per thread) are strictly monotonically increasing. Across copies, such as worker threads, IDs are unique but unordered within the same millisecond.
 
 See [js/README.md](js/README.md) for full documentation.
 

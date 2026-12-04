@@ -295,11 +295,15 @@ function _generateIdAt(ms: number): string {
  *   - 6-char monotonic counter  (randomly seeded each ms, incremented)
  *   - 7-char random tail        (independently random per ID)
  *
- * IDs are strictly monotonically increasing within a single process:
- * across milliseconds by the timestamp prefix, and within the same millisecond
- * by incrementing the counter (seeded from crypto.getRandomValues at the
- * start of each new millisecond). Since JavaScript is single-threaded, this
- * gives process-wide monotonicity with no additional coordination needed.
+ * IDs are strictly monotonically increasing within one loaded copy of this
+ * module: across milliseconds by the timestamp prefix, and within the same
+ * millisecond by incrementing the counter (seeded from crypto.getRandomValues
+ * at the start of each new millisecond).
+ *
+ * Separately loaded copies (worker threads, the ESM and CommonJS builds,
+ * multiple installed versions) each have their own state, so their IDs are
+ * unique but unordered within the same millisecond. See "Ordering guarantees"
+ * in the README.
  *
  * The random tail is freshly generated for every ID, making individual IDs
  * unpredictable even when the counter value can be inferred.
@@ -307,7 +311,7 @@ function _generateIdAt(ms: number): string {
  * Properties:
  *   - 21 characters, fixed length
  *   - Lexicographically sortable by creation time
- *   - Monotonically increasing (within a single process)
+ *   - Monotonically increasing (within one loaded copy of the module)
  *   - URL-safe, no ambiguous characters
  *   - ~58^13 (~8.4 x 10^22) total combinations per millisecond
  *   - Cryptographically secure randomness (crypto.getRandomValues)
