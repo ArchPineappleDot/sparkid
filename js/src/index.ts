@@ -14,8 +14,8 @@ const RANDOM_BATCH_SIZE = 16384;
 
 // Derived layout constants
 const COUNTER_HEAD_CHAR_COUNT = COUNTER_CHAR_COUNT - 1; // 5
-const COUNTER_HEAD_LAST_INDEX =
-  TIMESTAMP_CHAR_COUNT + COUNTER_HEAD_CHAR_COUNT - 1; // 12
+const PREFIX_CHAR_COUNT = TIMESTAMP_CHAR_COUNT + COUNTER_HEAD_CHAR_COUNT; // 13
+const COUNTER_HEAD_LAST_INDEX = PREFIX_CHAR_COUNT - 1; // 12
 const SUCCESSOR_TABLE_SIZE = ALPHABET.charCodeAt(BASE - 1) + 1; // 123
 
 // Timestamp encoding: remainder (0-57) -> single char
@@ -74,10 +74,13 @@ let randomCharPosition = 0;
 // The counter is split into a stable head (5 chars) and a frequently-changing
 // tail (1 char code). On the hot path (same millisecond, no carry), only the
 // tail char code is bumped via a single successor lookup — no string ops needed.
-// The prefix (8 chars) and counter head (5 chars) are pre-concatenated into a
-// single 13-char string so the final return is a 2-part concat:
-//   prefixPlusCounterHead + String.fromCharCode(counterTailCharCode, ...7 random chars)
-let prefixPlusCounterHead = "";
+// The timestamp (8 chars) and counter head (5 chars) are cached as 13 char
+// codes, rewritten only when the millisecond changes or the counter carries.
+// Each ID is then emitted by one 21-argument String.fromCharCode, which yields
+// a flat string. Concatenating a cached prefix string instead is slightly
+// faster to generate, but V8 returns the result as a rope (cons-string), which
+// costs more to serialize and hold than it saves (see docs/perf-experiments.md).
+const prefixCharCodes = new Uint8Array(PREFIX_CHAR_COUNT);
 let counterTailCharCode = FIRST_CHAR_CODE;
 
 function encodeTimestamp(timestamp: number): void {
@@ -188,16 +191,13 @@ function seedCounter(): void {
   }
   const pos = randomCharPosition;
   randomCharPosition = pos + COUNTER_CHAR_COUNT;
-  prefixPlusCounterHead =
-    timestampCachePrefix +
-    String.fromCharCode(
-      randomCharCodes[pos],
-      randomCharCodes[pos + 1],
-      randomCharCodes[pos + 2],
-      randomCharCodes[pos + 3],
-      randomCharCodes[pos + 4],
-    );
-  counterTailCharCode = randomCharCodes[pos + 5];
+  for (let i = 0; i < TIMESTAMP_CHAR_COUNT; i++) {
+    prefixCharCodes[i] = timestampCachePrefix.charCodeAt(i);
+  }
+  for (let i = 0; i < COUNTER_HEAD_CHAR_COUNT; i++) {
+    prefixCharCodes[TIMESTAMP_CHAR_COUNT + i] = randomCharCodes[pos + i];
+  }
+  counterTailCharCode = randomCharCodes[pos + COUNTER_HEAD_CHAR_COUNT];
 }
 
 /**
@@ -205,20 +205,17 @@ function seedCounter(): void {
  *
  * Called when the counter tail char overflows. Walks backward through
  * the counter head chars (positions 4 down to 0, stored at indices 12
- * down to 8 in prefixPlusCounterHead). On full overflow (all 6 counter
+ * down to 8 in prefixCharCodes). On full overflow (all 6 counter
  * chars maxed), bumps the timestamp forward by 1 ms and reseeds.
  * Because the counter is randomly seeded each ms, overflow probability
  * is n / 58^6 for n IDs generated in that ms.
  */
 function incrementCarry(): void {
-  const pph = prefixPlusCounterHead;
   for (let i = COUNTER_HEAD_LAST_INDEX; i >= TIMESTAMP_CHAR_COUNT; i--) {
-    const next = SUCCESSOR[pph.charCodeAt(i)];
+    const next = SUCCESSOR_CC[prefixCharCodes[i]];
     if (next) {
-      prefixPlusCounterHead =
-        pph.substring(0, i) +
-        next +
-        FIRST_CHAR.repeat(COUNTER_HEAD_LAST_INDEX - i);
+      prefixCharCodes[i] = next;
+      prefixCharCodes.fill(FIRST_CHAR_CODE, i + 1, PREFIX_CHAR_COUNT);
       counterTailCharCode = FIRST_CHAR_CODE;
       return;
     }
@@ -270,20 +267,29 @@ function _generateIdAt(ms: number): string {
   const pos = randomCharPosition;
   randomCharPosition = pos + RANDOM_CHAR_COUNT;
 
-  // Build the 21-char ID as a 2-part concat: cached 13-char prefix + 8-char suffix.
-  // The suffix is built via String.fromCharCode to produce a flat string directly.
-  return (
-    prefixPlusCounterHead +
-    String.fromCharCode(
-      counterTailCharCode,
-      randomCharCodes[pos],
-      randomCharCodes[pos + 1],
-      randomCharCodes[pos + 2],
-      randomCharCodes[pos + 3],
-      randomCharCodes[pos + 4],
-      randomCharCodes[pos + 5],
-      randomCharCodes[pos + 6],
-    )
+  const prefix = prefixCharCodes;
+  return String.fromCharCode(
+    prefix[0],
+    prefix[1],
+    prefix[2],
+    prefix[3],
+    prefix[4],
+    prefix[5],
+    prefix[6],
+    prefix[7],
+    prefix[8],
+    prefix[9],
+    prefix[10],
+    prefix[11],
+    prefix[12],
+    counterTailCharCode,
+    randomCharCodes[pos],
+    randomCharCodes[pos + 1],
+    randomCharCodes[pos + 2],
+    randomCharCodes[pos + 3],
+    randomCharCodes[pos + 4],
+    randomCharCodes[pos + 5],
+    randomCharCodes[pos + 6],
   );
 }
 

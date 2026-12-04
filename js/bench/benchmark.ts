@@ -149,10 +149,56 @@ function benchmark(): void {
   );
   console.log();
 
+  benchmarkConsume();
+
   console.log("sample IDs:");
   for (let i = 0; i < 5; i++) {
     console.log(`  ${generateId()}`);
   }
+}
+
+// --- Generate + consume benchmark ---
+
+// Generation alone does not show what an ID costs to use: V8 flattens a rope
+// (cons-string) when these consumers read it, so how `generateId` builds its
+// string shows up here, not in the generate-only number above. Each case has
+// its own loop so V8's call-site feedback from one cannot slow the next.
+function benchmarkConsume(): void {
+  let checksum = 0;
+  const report = (name: string, { medianUs }: Measurement): void => {
+    console.log(`  ${name.padEnd(22)} ${(medianUs * 1_000).toFixed(1)} ns/call`);
+  };
+
+  console.log("generate + consume:");
+  report(
+    "generate only",
+    measure((count) => {
+      for (let i = 0; i < count; i++) {
+        checksum += generateId().length;
+      }
+    }),
+  );
+  report(
+    "+ JSON.stringify",
+    measure((count) => {
+      for (let i = 0; i < count; i++) {
+        checksum += JSON.stringify(generateId()).length;
+      }
+    }),
+  );
+  report(
+    "+ Buffer.byteLength",
+    measure((count) => {
+      for (let i = 0; i < count; i++) {
+        checksum += Buffer.byteLength(generateId());
+      }
+    }),
+  );
+  // Read the checksum so the consumers' results cannot be optimized away.
+  if (checksum === 0) {
+    throw new Error("consume benchmark produced no output");
+  }
+  console.log();
 }
 
 // --- Binary encoding benchmark ---
