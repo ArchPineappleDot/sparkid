@@ -2,9 +2,10 @@
 
 A record of optimization experiments that **did not work**, so they are not
 blindly re-attempted. Each entry states what was tried, the measured result, and
-*why* it failed (the root cause is the part worth keeping). Some were later
-adopted once a wider measurement changed the verdict; those are listed under
-"Adopted after re-measurement".
+*why* it failed (the root cause is the part worth keeping). "Adopted after
+re-measurement" also records changes that a wider measurement showed were
+wins, including one first rejected here, so the evidence for the current
+design sits next to the evidence against the alternatives.
 
 ## Methodology
 
@@ -45,6 +46,12 @@ effect being measured. Lessons that shaped how results below were judged:
   emit (see "JS — flat 21-char emit") looked like a loss on generate-only
   numbers and was a clear win once a generate + `JSON.stringify` case existed.
   `npm run bench` now reports both.
+- **Measure at realistic call rates, not only in bursts.** `npm run bench`
+  generates millions of IDs per second, so nearly every call reuses the cached
+  millisecond. Real servers often make one ID per request, so most calls start
+  a new millisecond, and calls more than 58 ms apart re-encode the whole
+  timestamp. A ~100 ns `fmod` cost hid in that path (see "JS — no `%` on
+  timestamp doubles").
 - **Memory changes are judged on bytes, not throughput.** They show up as
   "neutral" on a throughput benchmark by design; kept or rejected on allocation
   size and code clarity instead.
@@ -193,7 +200,7 @@ the wrong thing and predicted the opposite of reality.
 
 > **Doubtful (later).** The amortization explanation for "full" does not hold
 > up: the adopted flat emit (see "JS — flat 21-char emit") also builds all 21
-> chars per ID from a buffer and costs only ~12% on generation. "Full" lost on
+> chars per ID from a buffer and costs only ~8% on generation. "Full" lost on
 > generation, as any flat emit does; its root cause beyond that was not
 > diagnosed.
 
@@ -201,7 +208,7 @@ the wrong thing and predicted the opposite of reality.
 (here: rope prefix + per-ms reuse) can be confidently wrong. The original
 conclusion here, that `prefix + fromCharCode(8)` was "already well matched to
 V8", was itself wrong: both variants were judged on generation alone, and a
-close relative of "full" was later adopted once the cost of *using* the
+close variant of "full" was later adopted once the cost of *using* the
 returned rope was measured (see "JS — flat 21-char emit" under Adopted).
 
 ### JS — merge raw and sampled random buffers
@@ -261,8 +268,8 @@ access. The aliases added lines and no speed.
 
 ## Adopted after re-measurement
 
-Experiments that were first rejected and later shipped once a wider
-measurement changed the verdict.
+Changes found by measuring more than burst generation, including one that was
+first rejected.
 
 ### JS — flat 21-char emit
 
@@ -272,46 +279,74 @@ such as `JSON.stringify`, `Buffer.byteLength` and `TextEncoder.encodeInto` are
 measurably slower on a rope, and a rope that has been flattened keeps both the
 cons node and the new flat copy alive (see the heap rows below).
 
-**Change.** Keep the 13 prefix char codes (timestamp + counter head) in a
-`Uint8Array`, rewritten only when the millisecond changes or the counter
-carries, and emit all 21 chars with one `String.fromCharCode`. The result is a
-`SEQ_ONE_BYTE_STRING_TYPE` (flat) string. This is close to the rejected "full"
-variant above. The differences: the timestamp is still encoded as a string and
-copied into the buffer once per millisecond, and the counter carry writes the
-buffer instead of rebuilding a string. The full variant's −16% was not
-re-measured, so it is unknown how much of the gap to the +12% below comes from
-those differences versus machine or Node version.
+**Change.** Keep the 8 timestamp and 5 counter-head char codes in one
+`Uint8Array`. `encodeTimestamp`, `incrementEncodedTimestamp`, `seedCounter` and
+`incrementCarry` write it directly, so no strings are built until the ID itself.
+Emit all 21 chars with one `String.fromCharCode`, which returns a
+`SEQ_ONE_BYTE_STRING_TYPE` (flat) string. This is a close variant of the
+rejected "full" one above. Its −16% was not re-measured, so it is unknown whether
+the smaller cost measured here comes from implementation details, the machine,
+or the Node version.
 
-**Result.** Interleaved A/B (rope = old, flat = new), each variant in its own
-process, median of 5–7 rounds, Node 26.10, Apple Silicon, load average 4–9 from
-other work. Apart from the row marked noise, every round went the same
-direction:
+**Result.** Interleaved A/B, each variant in its own process, median of 6
+rounds, Node 26.10, Apple Silicon, load average 4–5 from other work. "One ID
+per ms" calls `generateIdAt` with +1 ms each call (the incremental timestamp
+path) and includes constructing a `Date`. After won every round on every row
+except generate only:
 
-| Case | Rope | Flat |
+| Case | Before (rope) | After (flat) |
 | --- | --- | --- |
-| Generate only | 32.4 ns | 36.2 ns (**+12%**) |
-| Generate + `JSON.stringify(id)` | 79.6 ns | 52.5 ns |
-| Generate + `Buffer.byteLength(id)` | 57.0 ns | 47.4 ns |
-| Generate + `TextEncoder.encodeInto` | 82 ns | 69 ns |
-| Build + stringify a 100-row JSON response, per row | 127 ns | 86 ns |
-| `JSON.stringify` of 1M held IDs | 43 ms | 11 ms |
-| One ID per ms (`generateIdAt`), generate only | 94 ns | 92 ns (noise) |
-| One ID per ms (`generateIdAt`), + `Buffer.byteLength` | 121 ns | 107 ns |
+| Generate only, same-ms bursts | 34.0 ns | 36.8 ns (**+8%**) |
+| + `JSON.stringify(id)` | 81.1 ns | 53.4 ns |
+| + `Buffer.byteLength(id)` | 58.2 ns | 47.7 ns |
+| + `TextEncoder.encodeInto` | 67.0 ns | 58.2 ns |
+| Build + stringify a 100-row JSON response, per row | 104.5 ns | 70.9 ns |
+| One ID per ms, generate only | 72.8 ns | 63.9 ns |
+| One ID per ms, + `Buffer.byteLength` | 103.6 ns | 78.0 ns |
+| `JSON.stringify` of 1M held IDs | 35.5 ms | 9.3 ms |
 | Heap per held ID (1M IDs) | 57 B | 41 B |
 | Heap per held ID after one `JSON.stringify` | 73 B | 41 B |
 
-The first three rows come from the "generate + consume" section of
-`npm run bench`. The rest come from a scratch harness that was not committed.
+The table comes from a scratch harness that was not committed. The
+"generate + consume" section of `npm run bench` reproduces the first three rows
+(there: 31 → 34.6, 77 → 51, 55 → 47 ns).
 
-Generation pays ~4 ns more per ID, but every measured consumer that reads the
-characters came out ahead overall: 10–27 ns per ID net for the single-ID cases,
-41 ns per row for the JSON response. Memory per held ID drops ~30%. Nearly every real ID is
-serialized, so the flat string wins.
+The only loss is generation alone when many IDs share a millisecond (~3 ns).
+Every case that reads the ID, and generation at one ID per ms, got faster.
 
-**Also tried.** Flattening only the cached 13-char prefix (so each ID is a
-one-level rope) measured the same as the two-level rope on every case: the
-returned ID is still a rope. Keeping the 13 codes in a `number[]` instead of a
-`Uint8Array` was the same speed.
+**Also tried (rejected).**
+
+| Variant | Result |
+| --- | --- |
+| Flatten only the cached 13-char prefix (each ID a one-level rope) | Same as the two-level rope on every case: the returned ID is still a rope |
+| Timestamp kept as a string, copied into the buffer once per ms | One ID per ms ~25% slower than writing the buffer directly (84 vs 67 ns) |
+| Mirror the 13 codes into 13 module-level number variables for the emit | ~2 ns faster in same-ms bursts, ~5 ns slower at one ID per ms (the per-ms copy) |
+| `number[]` instead of `Uint8Array` | Same speed |
+| `TextDecoder("latin1").decode` of a 21-byte buffer | ~3× slower to generate |
+| Node `Buffer#latin1Slice` of a 21-byte buffer | ~1.7× slower to generate, and Node-only |
+| `String.fromCharCode.apply(null, buffer)` | ~2× slower to generate |
+
+### JS — no `%` on timestamp doubles
+
+**Problem.** A `generateIdAt` call that fully re-encodes the timestamp took
+~170 ns, against ~65–75 ns for one that only bumps the last timestamp
+digit. The full re-encode runs on the first call and whenever more than 58 ms
+passed since the last ID, so it is the normal path for a low-traffic server.
+Millisecond timestamps exceed 2^31, so V8 represents them as doubles, and `%`
+on doubles compiles to a call to C `fmod`, which is slow.
+
+**Change.** Compute the remainder as `timestamp - quotient * BASE` with
+`quotient = Math.trunc(timestamp / BASE)`. The division can round, but its
+error is far smaller than the 1/58 gap between a non-integer quotient and the
+next integer, so `Math.trunc` always picks the right quotient; the multiply and
+subtract then work on integers below 2^53 and are exact.
+
+**Result.** `generateIdAt` with +100 ms per call (full re-encode every call,
+`Date` construction included): 168 ns with the original rope code → 76.5 ns
+with this fix and the flat emit above (same harness and machine; 6 interleaved
+rounds, no overlap). With the timestamp already in the buffer, swapping only
+`%` for the subtraction measured 181 → 77 ns, so the gain is the `%` alone,
+not the buffer change.
 
 ## Off the table (not attempted)
 
