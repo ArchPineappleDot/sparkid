@@ -77,9 +77,11 @@ const codeRust = `<span class="kw">use</span> sparkid::SparkId;
 <pre><code set:html={codeRust} /></pre>
 ```
 
+Astro doesn't add its scoping attribute to HTML injected with `set:html`, so the highlight classes (`kw`, `str`, `fn`, `cmt`) are styled with `.code-panel :global(.kw)` and so on. A plain scoped `.kw` rule would never match.
+
 ## Interactive scripts
 
-The `<script is:inline>` tag at the bottom handles tab switching for install commands, code examples, and benchmark bar animations. Use `is:inline` (not regular `<script>`) to avoid Astro's esbuild processing, which chokes on certain patterns.
+The `<script is:inline>` tag at the bottom handles tab switching for install commands and code examples, plus the copy button. Use `is:inline` (not regular `<script>`) to avoid Astro's esbuild processing, which chokes on certain patterns.
 
 ## Conventions
 

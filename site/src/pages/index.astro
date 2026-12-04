@@ -31,7 +31,7 @@ const codeRust = `<span class="kw">use</span> sparkid::SparkId;
   <nav class="nav">
     <div class="nav-inner">
       <a href="/" class="nav-logo">
-        <img src="/logo.svg" alt="⚡" class="nav-logo-spark" />        <span>sparkid</span>
+        <img src="/favicon.svg" alt="⚡" class="nav-logo-spark" />        <span>sparkid</span>
       </a>
       <div class="nav-links">
         <a href="#anatomy">Anatomy</a>
@@ -507,7 +507,7 @@ const codeRust = `<span class="kw">use</span> sparkid::SparkId;
   <footer class="footer">
     <div class="container footer-inner">
       <div class="footer-left">
-        <img src="/logo.svg" alt="⚡" class="nav-logo-spark" /> sparkid
+        <img src="/favicon.svg" alt="⚡" class="nav-logo-spark" /> sparkid
       </div>
       <div class="footer-right">
         MIT License · Made by
@@ -621,13 +621,6 @@ const codeRust = `<span class="kw">use</span> sparkid::SparkId;
     padding: 0.35rem 1rem;
     margin-bottom: 2rem;
     animation: fadeUp 0.6s ease both;
-  }
-  .hero-badge-dot {
-    width: 6px;
-    height: 6px;
-    background: #22c55e;
-    border-radius: 50%;
-    box-shadow: 0 0 8px #22c55e;
   }
   .hero-title {
     font-family: var(--font-display);
@@ -922,11 +915,6 @@ const codeRust = `<span class="kw">use</span> sparkid::SparkId;
     color: var(--text-muted);
     font-size: 0.9em;
   }
-  .compare-table .detail {
-    font-size: 0.75em;
-    color: var(--accent);
-    font-weight: 400;
-  }
   .perf-badge {
     font-family: var(--font-mono);
     font-size: 0.75rem;
@@ -997,12 +985,10 @@ const codeRust = `<span class="kw">use</span> sparkid::SparkId;
   .code-panel code {
     color: var(--text-secondary);
   }
-  .kw { color: #c084fc; }
-  .str { color: #86efac; }
-  .fn { color: #60a5fa; }
-  .cmt { color: var(--text-muted); font-style: italic; }
-  .num { color: #fbbf24; }
-  .typ { color: #f472b6; }
+  .code-panel :global(.kw) { color: #c084fc; }
+  .code-panel :global(.str) { color: #86efac; }
+  .code-panel :global(.fn) { color: #60a5fa; }
+  .code-panel :global(.cmt) { color: var(--text-muted); font-style: italic; }
 
   /* ── FEATURES GRID ── */
   .features-grid {
@@ -1083,7 +1069,6 @@ const codeRust = `<span class="kw">use</span> sparkid::SparkId;
     height: 100%;
     background: var(--border);
     border-radius: 4px;
-    transition: width 1s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .bench-bar-accent {
     background: linear-gradient(90deg, var(--accent-dim), var(--accent));
