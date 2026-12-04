@@ -6,7 +6,10 @@ import {
   RANDOM_CHAR_COUNT,
   ID_LENGTH,
   MAX_TIMESTAMP,
+  BASE58_INDEX,
 } from "./constants";
+
+export { MAX_TIMESTAMP };
 
 // How many random bytes to fetch per batch. After rejection sampling,
 // ~90.6% survive (58/64), yielding ~14848 valid chars (~2121 IDs).
@@ -40,14 +43,6 @@ for (let i = 0; i < BASE - 1; i++) {
   SUCCESSOR_CHAR_CODES[ALPHABET.charCodeAt(i)] = ALPHABET.charCodeAt(i + 1);
 }
 // Last char ('z') stays 0 (carry)
-
-// Reverse lookup: charCode -> Base58 index (0-57), or -1 if invalid.
-// Out-of-bounds access (charCode >= 123) returns undefined, not -1.
-// Used for timestamp decoding in extractTimestamp and incrementEncodedTimestamp.
-const BASE58_INDEX: Int8Array = new Int8Array(SUCCESSOR_TABLE_SIZE).fill(-1);
-for (let i = 0; i < BASE; i++) {
-  BASE58_INDEX[ALPHABET.charCodeAt(i)] = i;
-}
 
 const FIRST_CHAR_CODE = ALPHABET.charCodeAt(0);
 
@@ -315,7 +310,8 @@ export function generateId(): string {
  * @param timestamp - A `Date` instance representing the desired creation time.
  * @returns A 21-character Base58 sparkid string.
  * @throws {TypeError} If `timestamp` is not a `Date` instance.
- * @throws {RangeError} If the `Date` is invalid (NaN), negative, or exceeds `MAX_TIMESTAMP`.
+ * @throws {RangeError} If the `Date` is invalid (NaN), negative, or exceeds
+ *   {@link MAX_TIMESTAMP} (128,063,081,718,015 ms, around the year 6028).
  *
  * @example
  * ```ts
@@ -355,7 +351,9 @@ export function generateIdAt(timestamp: Date): string {
  *
  * @param id - A 21-character Base58 sparkid string.
  * @returns The `Date` corresponding to the embedded timestamp.
- * @throws {TypeError} If `id` is not a valid 21-char Base58 string.
+ * @throws {TypeError} If `id` is not a string.
+ * @throws {RangeError} If `id` is not exactly 21 characters long or contains
+ *   a character outside the Base58 alphabet.
  *
  * @example
  * ```ts
@@ -371,15 +369,17 @@ export function extractTimestamp(id: string): Date {
     throw new TypeError("extractTimestamp: expected a string argument");
   }
   if (id.length !== ID_LENGTH) {
-    throw new TypeError(
+    throw new RangeError(
       `extractTimestamp: expected a ${ID_LENGTH}-character string, got ${id.length}`,
     );
   }
+  // `!(idx < BASE)` rejects both INVALID_BASE58_INDEX and the undefined
+  // that non-ASCII char codes read from past the end of the table.
   let ms = 0;
   for (let i = 0; i < TIMESTAMP_CHAR_COUNT; i++) {
     const idx = BASE58_INDEX[id.charCodeAt(i)];
-    if (!(idx >= 0)) {
-      throw new TypeError(
+    if (!(idx < BASE)) {
+      throw new RangeError(
         `extractTimestamp: invalid Base58 character '${id[i]}' at position ${i}`,
       );
     }
@@ -387,8 +387,8 @@ export function extractTimestamp(id: string): Date {
   }
   for (let i = TIMESTAMP_CHAR_COUNT; i < ID_LENGTH; i++) {
     const idx = BASE58_INDEX[id.charCodeAt(i)];
-    if (!(idx >= 0)) {
-      throw new TypeError(
+    if (!(idx < BASE)) {
+      throw new RangeError(
         `extractTimestamp: invalid Base58 character '${id[i]}' at position ${i}`,
       );
     }

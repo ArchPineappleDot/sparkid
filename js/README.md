@@ -34,6 +34,8 @@ console.log(date.toISOString());
 // => "2024-11-14T22:13:20.000Z"
 ```
 
+`extractTimestamp` and `toBytes` (below) both throw a `RangeError` when given a string that isn't a valid sparkid (wrong length or a non-Base58 character), so one `catch` covers both when validating untrusted input. The largest timestamp an ID can encode is exported as `MAX_TIMESTAMP`.
+
 ### Binary representation
 
 Pack IDs into 16 bytes for compact storage. Sort order is preserved — `memcmp` on the binary bytes gives the same ordering as string comparison.

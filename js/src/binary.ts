@@ -1,17 +1,17 @@
-import { ALPHABET, BASE, ID_LENGTH } from "./constants";
+import {
+  ALPHABET,
+  ASCII_MAX,
+  BASE,
+  BASE58_INDEX,
+  ID_LENGTH,
+  INVALID_BASE58_INDEX,
+} from "./constants";
 
 // Binary encoding constants
 const BINARY_LENGTH = 16;
 const INDEX_MASK = 0x3f;
-const ASCII_MASK = 0x7f;
 const PADDING_MASK = 0x03;
 const TAIL_SHIFT = 2;
-const INVALID_INDEX = 0xff;
-
-// Reverse lookup: byte value -> Base58 index (0-57), or 0xFF if invalid.
-// 128 entries cover all ASCII values; the charCode guard rejects anything higher.
-const DECODE = new Uint8Array(128).fill(INVALID_INDEX);
-for (let i = 0; i < BASE; i++) DECODE[ALPHABET.charCodeAt(i)] = i;
 
 // Forward lookup: Base58 index (0-57) -> character code, 0 for invalid (58-63).
 // Used for both encoding and validation: every valid char code is non-zero
@@ -62,14 +62,14 @@ export function toBytes(id: string): Uint8Array {
   const c19 = id.charCodeAt(19);
   const c20 = id.charCodeAt(20);
 
-  // Reject any character outside 0-127 before DECODE lookup.
+  // Reject any character outside 0-127 before BASE58_INDEX lookup.
   if (
     (c0 | c1 | c2 | c3 | c4 | c5 | c6 | c7 | c8 | c9 | c10 |
       c11 | c12 | c13 | c14 | c15 | c16 | c17 | c18 | c19 | c20) >
-    ASCII_MASK
+    ASCII_MAX
   ) {
     for (let i = 0; i < ID_LENGTH; i++) {
-      if (id.charCodeAt(i) > ASCII_MASK) {
+      if (id.charCodeAt(i) > ASCII_MAX) {
         throw new RangeError(
           `invalid character '${id[i]}' at position ${i} in SparkId`,
         );
@@ -77,8 +77,8 @@ export function toBytes(id: string): Uint8Array {
     }
   }
 
-  // All char codes are in 0-127, so DECODE lookups are in-bounds.
-  const d = DECODE;
+  // All char codes are in 0-127, so BASE58_INDEX lookups are in-bounds.
+  const d = BASE58_INDEX;
   const i0 = d[c0];
   const i1 = d[c1];
   const i2 = d[c2];
@@ -104,10 +104,10 @@ export function toBytes(id: string): Uint8Array {
   if (
     (i0 | i1 | i2 | i3 | i4 | i5 | i6 | i7 | i8 | i9 | i10 |
       i11 | i12 | i13 | i14 | i15 | i16 | i17 | i18 | i19 | i20) ===
-    INVALID_INDEX
+    INVALID_BASE58_INDEX
   ) {
     for (let i = 0; i < ID_LENGTH; i++) {
-      if (d[id.charCodeAt(i)] === INVALID_INDEX) {
+      if (d[id.charCodeAt(i)] === INVALID_BASE58_INDEX) {
         throw new RangeError(
           `invalid character '${id[i]}' at position ${i} in SparkId`,
         );

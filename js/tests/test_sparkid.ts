@@ -423,14 +423,36 @@ describe("Public API", () => {
     assert.equal(typeof generateId(), "string");
   });
 
-  it("generateId, generateIdAt, and extractTimestamp are the named exports", async () => {
+  it("generateId, generateIdAt, extractTimestamp, and MAX_TIMESTAMP are the named exports", async () => {
     const mod = await import("../src/index.ts");
     const exports = Object.keys(mod);
     assert.deepEqual(exports.sort(), [
+      "MAX_TIMESTAMP",
       "extractTimestamp",
       "generateId",
       "generateIdAt",
     ]);
+  });
+
+  it("exported MAX_TIMESTAMP is the largest 8-char Base58 timestamp", async () => {
+    const mod = await import("../src/index.ts");
+    assert.equal(mod.MAX_TIMESTAMP, BASE ** TIMESTAMP_CHAR_COUNT - 1);
+  });
+
+  it("extractTimestamp and toBytes throw the same error type for the same malformed input", () => {
+    const malformedIds = [
+      "",
+      "1".repeat(20),
+      "1".repeat(22),
+      "0".repeat(21),
+      "1".repeat(20) + "l",
+      "€" + "1".repeat(20),
+      "1".repeat(20) + "€",
+    ];
+    for (const id of malformedIds) {
+      assert.throws(() => extractTimestamp(id), RangeError, `extractTimestamp(${JSON.stringify(id)})`);
+      assert.throws(() => toBytes(id), RangeError, `toBytes(${JSON.stringify(id)})`);
+    }
   });
 
   it("binary module exports toBytes and fromBytes", async () => {
@@ -515,21 +537,21 @@ describe("extractTimestamp", () => {
     assert.equal(ts.getTime(), knownMs);
   });
 
-  it("throws TypeError for wrong length", () => {
-    assert.throws(() => extractTimestamp("abc"), TypeError);
-    assert.throws(() => extractTimestamp("1".repeat(20)), TypeError);
-    assert.throws(() => extractTimestamp("1".repeat(22)), TypeError);
+  it("throws RangeError for wrong length", () => {
+    assert.throws(() => extractTimestamp("abc"), RangeError);
+    assert.throws(() => extractTimestamp("1".repeat(20)), RangeError);
+    assert.throws(() => extractTimestamp("1".repeat(22)), RangeError);
   });
 
-  it("throws TypeError for invalid characters", () => {
-    assert.throws(() => extractTimestamp("0" + "1".repeat(20)), TypeError);
-    assert.throws(() => extractTimestamp("O" + "1".repeat(20)), TypeError);
-    assert.throws(() => extractTimestamp("I" + "1".repeat(20)), TypeError);
-    assert.throws(() => extractTimestamp("l" + "1".repeat(20)), TypeError);
-    assert.throws(() => extractTimestamp("~" + "1".repeat(20)), TypeError);
-    assert.throws(() => extractTimestamp("{" + "1".repeat(20)), TypeError);
-    assert.throws(() => extractTimestamp("1".repeat(20) + "|"), TypeError);
-    assert.throws(() => extractTimestamp("€" + "1".repeat(20)), TypeError);
+  it("throws RangeError for invalid characters", () => {
+    assert.throws(() => extractTimestamp("0" + "1".repeat(20)), RangeError);
+    assert.throws(() => extractTimestamp("O" + "1".repeat(20)), RangeError);
+    assert.throws(() => extractTimestamp("I" + "1".repeat(20)), RangeError);
+    assert.throws(() => extractTimestamp("l" + "1".repeat(20)), RangeError);
+    assert.throws(() => extractTimestamp("~" + "1".repeat(20)), RangeError);
+    assert.throws(() => extractTimestamp("{" + "1".repeat(20)), RangeError);
+    assert.throws(() => extractTimestamp("1".repeat(20) + "|"), RangeError);
+    assert.throws(() => extractTimestamp("€" + "1".repeat(20)), RangeError);
   });
 
   it("throws TypeError for non-string input", () => {
