@@ -194,7 +194,7 @@ function incrementCarry(): void {
 /**
  * Internal emit: advance the state machine for `ms` and return a 21-char ID.
  *
- * Contains the shared logic for both `generateId` and `generateIdAt`:
+ * Contains the shared logic for both `sparkid` and `sparkidAt`:
  *   1. Advance timestamp / increment counter
  *   2. Fill random tail
  *   3. Assemble and return the ID string
@@ -290,22 +290,22 @@ function _generateIdAt(ms: number): string {
  *
  * Works in Node.js (>=19), browsers, Deno, Bun, and Cloudflare Workers.
  */
-export function generateId(): string {
+export function sparkid(): string {
   return _generateIdAt(Date.now());
 }
 
 /**
  * Generate a unique, time-sortable, 21-char Base58 ID at a caller-supplied timestamp.
  *
- * Behaves identically to {@link generateId} but uses the provided `Date` instead
+ * Behaves identically to {@link sparkid} but uses the provided `Date` instead
  * of `Date.now()`. This enables deterministic testing without mocking internals and
  * server-side use when a request timestamp is already available.
  *
  * **Clock regression / backward timestamps:** If the supplied timestamp is non-negative
- * but earlier than the last-seen timestamp (from either `generateId` or a prior `generateIdAt`
+ * but earlier than the last-seen timestamp (from either `sparkid` or a prior `sparkidAt`
  * call), the generator preserves monotonicity by incrementing the counter instead of
  * encoding the earlier timestamp. This is the same clock-regression behavior as
- * `generateId`.
+ * `sparkid`.
  *
  * @param timestamp - A `Date` instance representing the desired creation time.
  * @returns A 21-character Base58 sparkid string.
@@ -315,23 +315,23 @@ export function generateId(): string {
  *
  * @example
  * ```ts
- * import { generateIdAt, extractTimestamp } from "sparkid";
+ * import { sparkidAt, extractTimestamp } from "sparkid";
  *
- * const id = generateIdAt(new Date("2024-01-01T00:00:00Z"));
+ * const id = sparkidAt(new Date("2024-01-01T00:00:00Z"));
  * const ts = extractTimestamp(id);
  * console.log(ts.toISOString()); // 2024-01-01T00:00:00.000Z
  * ```
  */
-export function generateIdAt(timestamp: Date): string {
+export function sparkidAt(timestamp: Date): string {
   if (!(timestamp instanceof Date)) {
     throw new TypeError(
-      "generateIdAt: expected a Date instance",
+      "sparkidAt: expected a Date instance",
     );
   }
   const ms = timestamp.getTime();
   if (Number.isNaN(ms)) {
     throw new RangeError(
-      "generateIdAt: invalid Date (getTime() returned NaN)",
+      "sparkidAt: invalid Date (getTime() returned NaN)",
     );
   }
   // Reject negatives up front: _generateIdAt only range-checks when the
@@ -342,6 +342,16 @@ export function generateIdAt(timestamp: Date): string {
   }
   return _generateIdAt(ms);
 }
+
+/**
+ * @deprecated Use {@link sparkid} instead. `generateId` will be removed in 3.0.
+ */
+export const generateId = sparkid;
+
+/**
+ * @deprecated Use {@link sparkidAt} instead. `generateIdAt` will be removed in 3.0.
+ */
+export const generateIdAt = sparkidAt;
 
 /**
  * Extract the embedded timestamp from a sparkid as a `Date`.
@@ -357,9 +367,9 @@ export function generateIdAt(timestamp: Date): string {
  *
  * @example
  * ```ts
- * import { generateId, extractTimestamp } from "sparkid";
+ * import { sparkid, extractTimestamp } from "sparkid";
  *
- * const id = generateId();
+ * const id = sparkid();
  * const ts = extractTimestamp(id);
  * console.log(ts.toISOString());
  * ```

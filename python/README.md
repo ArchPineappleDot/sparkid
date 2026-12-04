@@ -17,18 +17,22 @@ pip install sparkid
 ## Usage
 
 ```python
-from sparkid import generate_id
+from sparkid import sparkid
 
-id = generate_id()
+id = sparkid()
 # => "1ocmpHE1bFnygEBAPTzMK"
 ```
+
+The function shares its name with the package, so `import sparkid` gives you the module: call `sparkid.sparkid()`, or import the function as above.
+
+`generate_id` and `generate_id_at` are deprecated aliases for `sparkid` and `sparkid_at`, kept until 3.0. The first access to either one emits a `DeprecationWarning`, which Python only shows by default in `__main__` and test runners. `from sparkid import *` counts as accessing both, so it warns too.
 
 ### Extract timestamp
 
 ```python
-from sparkid import generate_id, extract_timestamp_ms
+from sparkid import sparkid, extract_timestamp_ms
 
-id = generate_id()
+id = sparkid()
 ms = extract_timestamp_ms(id)
 print(ms)
 # => 1731622400000
@@ -39,9 +43,9 @@ print(ms)
 Pack IDs into 16 bytes for compact storage. Sort order is preserved — byte-wise comparison on the binary form gives the same ordering as string comparison.
 
 ```python
-from sparkid import generate_id, to_bytes, from_bytes
+from sparkid import sparkid, to_bytes, from_bytes
 
-id = generate_id()
+id = sparkid()
 
 data = to_bytes(id)         # bytes, length 16
 restored = from_bytes(data)
@@ -75,7 +79,7 @@ Each ID is composed of three parts:
 
 ## Ordering guarantees
 
-IDs from a single `IdGenerator` instance (or a single thread using `generate_id()`) are **strictly monotonically increasing** — every ID is lexicographically greater than the one before it.
+IDs from a single `IdGenerator` instance (or a single thread using `sparkid()`) are **strictly monotonically increasing** — every ID is lexicographically greater than the one before it.
 
 Across threads, IDs are **unique but not ordered** relative to each other. Each OS thread gets its own generator, so there is no cross-thread coordination. This is the same guarantee provided by most UUID v7 libraries.
 
@@ -104,7 +108,7 @@ generator = IdGenerator()
 id = generator()
 ```
 
-Each `IdGenerator` instance maintains its own internal state. The module-level `generate_id()` function automatically uses one internal generator per OS thread.
+Each `IdGenerator` instance maintains its own internal state. The module-level `sparkid()` function automatically uses one internal generator per OS thread.
 
 ## License
 

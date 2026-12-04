@@ -185,13 +185,15 @@ impl PyIdGenerator {
     }
 }
 
-#[pyfunction]
+// Rust names stay `generate_id*`: `#[pyfunction]` emits a `mod <fn_name>`, so
+// a `fn sparkid` here would clash with the `sparkid` crate.
+#[pyfunction(name = "sparkid")]
 fn generate_id(py: Python<'_>) -> PyResult<Bound<'_, PyString>> {
     let id = with_local_generator(|generator| generator.next_id());
     sparkid_to_pystring(py, id)
 }
 
-#[pyfunction]
+#[pyfunction(name = "sparkid_at")]
 fn generate_id_at(py: Python<'_>, timestamp_ms: TimestampMs) -> PyResult<Bound<'_, PyString>> {
     let id = with_local_generator(|generator| generator.next_id_at(timestamp_ms.0));
     sparkid_to_pystring(py, id)

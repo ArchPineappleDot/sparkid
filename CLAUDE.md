@@ -76,7 +76,7 @@ Base58 alphabet: `123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`
 1. **Monotonicity**: IDs from a single generator instance must be strictly increasing (lexicographic) within the same millisecond and across milliseconds
 2. **No modulo bias**: Random 6-bit candidates are rejection-sampled (take 6 bits, discard >=58) — never use modulo
 3. **Counter overflow**: When all 6 counter chars are maxed, bump timestamp forward 1ms and reseed — never wrap
-4. **Thread safety (Python)**: `generate_id()` uses a Rust `thread_local!` (`LOCAL_GEN` in `python/rust/lib.rs`) for per-OS-thread generators; `IdGenerator` instances are NOT thread-safe
+4. **Thread safety (Python)**: `sparkid()` uses a Rust `thread_local!` (`LOCAL_GEN` in `python/rust/lib.rs`) for per-OS-thread generators; `IdGenerator` instances are NOT thread-safe
 5. **Thread safety (Rust)**: `SparkId::new()` uses `thread_local!` for per-thread generators; `IdGenerator` instances require `&mut self` (enforced by borrow checker)
 6. **Fork safety (Python)**: `os.register_at_fork` resets all live generators in child processes
 7. **Fork safety (Rust)**: opt-in, not automatic. After fork, the child must call `SparkId::reset_thread_local()` and replace owned `IdGenerator`s (documented in `rust/README.md`). There is deliberately no hidden fork hook (`pthread_atfork`) and no per-call PID check (a system call on the hot path)

@@ -7,6 +7,7 @@ import sysconfig
 import threading
 import time
 import traceback
+import warnings
 from collections import Counter
 
 import pytest
@@ -17,8 +18,8 @@ from sparkid import (
     _all_generators,
     extract_timestamp_ms,
     from_bytes,
-    generate_id,
-    generate_id_at,
+    sparkid,
+    sparkid_at,
     to_bytes,
 )
 from sparkid._constants import ALPHABET, BASE, MAX_TIMESTAMP
@@ -83,7 +84,7 @@ def _decode_timestamp(encoded: str) -> int:
 class TestTimestampEncoding:
     def test_prefix_encodes_current_millisecond(self):
         before = int(time.time() * 1000)
-        id_ = generate_id()
+        id_ = sparkid()
         after = int(time.time() * 1000)
         decoded = _decode_timestamp(id_[:8])
         assert before <= decoded <= after
@@ -204,7 +205,7 @@ class TestTimestampValidation:
         if generate == "instance":
             function = IdGenerator().generate_at
         else:
-            function = generate_id_at
+            function = sparkid_at
         with pytest.raises(ValueError, match="Timestamp out of range"):
             function(timestamp_ms)
         assert unraisable == []
@@ -215,7 +216,7 @@ class TestTimestampValidation:
         if generate == "instance":
             function = IdGenerator().generate_at
         else:
-            function = generate_id_at
+            function = sparkid_at
         with pytest.raises(TypeError, match="argument 'timestamp_ms'"):
             function(timestamp_ms)
 
@@ -224,7 +225,7 @@ class TestTimestampValidation:
         generator, since the shared one may already be past timestamp 1.)"""
         assert extract_timestamp_ms(IdGenerator().generate_at(True)) == 1
         assert extract_timestamp_ms(IdGenerator().generate_at(False)) == 0
-        generate_id_at(True)
+        sparkid_at(True)
 
     def test_index_beyond_int64_raises_overflowerror(self):
         """Known limit: for a non-int, an OverflowError can't be told apart
@@ -236,7 +237,7 @@ class TestTimestampValidation:
                 return 2**80
 
         with pytest.raises(OverflowError):
-            generate_id_at(HugeIndex())  # type: ignore[arg-type]
+            sparkid_at(HugeIndex())  # type: ignore[arg-type]
 
     def test_index_error_propagates_unchanged(self):
         """An OverflowError raised by __index__ itself is the caller's error,
@@ -247,7 +248,7 @@ class TestTimestampValidation:
                 raise OverflowError("from __index__")
 
         with pytest.raises(OverflowError, match="from __index__"):
-            generate_id_at(FailingIndex())  # type: ignore[arg-type]
+            sparkid_at(FailingIndex())  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------
@@ -322,8 +323,8 @@ class TestUniqueness:
         ids2 = {gen2() for _ in range(10_000)}
         assert not ids1 & ids2
 
-    def test_no_duplicates_generate_id(self):
-        ids = [generate_id() for _ in range(50_000)]
+    def test_no_duplicates_sparkid(self):
+        ids = [sparkid() for _ in range(50_000)]
         assert len(set(ids)) == len(ids)
 
 
@@ -429,7 +430,7 @@ class TestRandomTail:
 
 
 class TestThreadSafety:
-    def test_generate_id_per_thread_isolation(self):
+    def test_sparkid_per_thread_isolation(self):
         """Each thread gets its own IdGenerator; IDs are monotonic per-thread and
         unique across threads."""
         results: dict[str, list[str]] = {}
@@ -437,7 +438,7 @@ class TestThreadSafety:
 
         def worker(name: str, count: int) -> None:
             try:
-                ids = [generate_id() for _ in range(count)]
+                ids = [sparkid() for _ in range(count)]
                 results[name] = ids
             except Exception as e:
                 errors.append(e)
@@ -643,11 +644,11 @@ class TestForkSafety:
 
 
 class TestPublicAPI:
-    def test_generate_id_returns_string(self):
-        assert isinstance(generate_id(), str)
+    def test_sparkid_returns_string(self):
+        assert isinstance(sparkid(), str)
 
-    def test_generate_id_format(self):
-        id_ = generate_id()
+    def test_sparkid_format(self):
+        id_ = sparkid()
         assert len(id_) == 21
         assert set(id_) <= VALID_CHARS
 
@@ -667,22 +668,44 @@ class TestPublicAPI:
         assert not set(ids1) & set(ids2)
 
     def test_exports(self):
-        import sparkid
+        import sparkid as module
 
-        assert hasattr(sparkid, "generate_id")
-        assert hasattr(sparkid, "generate_id_at")
-        assert hasattr(sparkid, "extract_timestamp_ms")
-        assert hasattr(sparkid, "to_bytes")
-        assert hasattr(sparkid, "from_bytes")
-        assert hasattr(sparkid, "IdGenerator")
-        assert sparkid.__all__ == [
-            "generate_id",
-            "generate_id_at",
+        assert module.__all__ == [
+            "sparkid",
+            "sparkid_at",
             "extract_timestamp_ms",
             "to_bytes",
             "from_bytes",
             "IdGenerator",
+            "generate_id",
+            "generate_id_at",
         ]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            for name in module.__all__:
+                assert hasattr(module, name)
+
+    @pytest.mark.parametrize(
+        ("old_name", "new_name"),
+        [("generate_id", "sparkid"), ("generate_id_at", "sparkid_at")],
+    )
+    def test_deprecated_alias_warns_once(self, old_name, new_name):
+        import sparkid as module
+
+        # Drop any copy cached by an earlier access so the warning fires again.
+        module.__dict__.pop(old_name, None)
+        with pytest.warns(DeprecationWarning, match=f"use {new_name} instead"):
+            alias = getattr(module, old_name)
+        assert alias is getattr(module, new_name)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert getattr(module, old_name) is alias
+
+    def test_unknown_attribute_raises(self):
+        import sparkid as module
+
+        with pytest.raises(AttributeError, match="no_such_name"):
+            module.no_such_name  # noqa: B018
 
 
 # ---------------------------------------------------------------------------
@@ -693,7 +716,7 @@ class TestPublicAPI:
 class TestExtractTimestamp:
     def test_round_trip(self):
         before = time.time_ns() // 1_000_000
-        id_ = generate_id()
+        id_ = sparkid()
         after = time.time_ns() // 1_000_000
         extracted_ms = extract_timestamp_ms(id_)
         assert before - 5 <= extracted_ms <= after + 5
@@ -838,7 +861,7 @@ class TestFromBytesValidation:
 
 
 # ---------------------------------------------------------------------------
-# generate_id_at / IdGenerator.generate_at
+# sparkid_at / IdGenerator.generate_at
 # ---------------------------------------------------------------------------
 
 
@@ -866,35 +889,35 @@ class TestGenerateAt:
             gen.generate_at(-1)
 
 
-class TestGenerateIdAtModuleLevel:
+class TestSparkidAtModuleLevel:
     def test_valid_format(self):
         ts = int(time.time() * 1000)
-        id_ = generate_id_at(ts)
+        id_ = sparkid_at(ts)
         assert len(id_) == 21
         assert set(id_) <= VALID_CHARS
 
-    def test_interaction_generate_id_at_then_generate_id(self):
-        """generate_id_at and generate_id share thread-local generator."""
+    def test_interaction_sparkid_at_then_sparkid(self):
+        """sparkid_at and sparkid share thread-local generator."""
         ts = int(time.time() * 1000) + 5000  # future timestamp
-        id_at = generate_id_at(ts)
-        id_normal = generate_id()
+        id_at = sparkid_at(ts)
+        id_normal = sparkid()
         assert id_normal > id_at
 
-    def test_interaction_generate_id_then_generate_id_at(self):
-        """generate_id then generate_id_at share thread-local state."""
-        id_normal = generate_id()
+    def test_interaction_sparkid_then_sparkid_at(self):
+        """sparkid then sparkid_at share thread-local state."""
+        id_normal = sparkid()
         # Use same ms or earlier — should still be monotonic
         ts = int(time.time() * 1000)
-        id_at = generate_id_at(ts)
+        id_at = sparkid_at(ts)
         assert id_at > id_normal
 
     def test_thread_local_isolation(self):
-        """generate_id_at uses per-thread generators."""
+        """sparkid_at uses per-thread generators."""
         ts = int(time.time() * 1000)
         results = {}
 
         def worker(name):
-            ids = [generate_id_at(ts) for _ in range(10)]
+            ids = [sparkid_at(ts) for _ in range(10)]
             results[name] = ids
 
         t1 = threading.Thread(target=worker, args=("a",))

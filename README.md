@@ -58,9 +58,9 @@ npm install sparkid
 ```
 
 ```typescript
-import { generateId } from "sparkid";
+import { sparkid } from "sparkid";
 
-const id = generateId();
+const id = sparkid();
 ```
 
 Works in Node >= 19, browsers, Deno, Bun, and Cloudflare Workers.
@@ -76,9 +76,9 @@ pip install sparkid
 ```
 
 ```python
-from sparkid import generate_id
+from sparkid import sparkid
 
-id = generate_id()
+id = sparkid()
 ```
 
 Thread-safe (one generator per OS thread). Fork-safe via `os.register_at_fork`.

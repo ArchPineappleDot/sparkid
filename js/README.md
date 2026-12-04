@@ -17,18 +17,20 @@ npm install sparkid
 ## Usage
 
 ```typescript
-import { generateId } from "sparkid";
+import { sparkid } from "sparkid";
 
-const id = generateId();
+const id = sparkid();
 // => "1ocmpHE1bFnygEBAPTzMK"
 ```
+
+`generateId` and `generateIdAt` are deprecated aliases for `sparkid` and `sparkidAt`, kept until 3.0.
 
 ### Extract timestamp
 
 ```typescript
-import { generateId, extractTimestamp } from "sparkid";
+import { sparkid, extractTimestamp } from "sparkid";
 
-const id = generateId();
+const id = sparkid();
 const date = extractTimestamp(id);
 console.log(date.toISOString());
 // => "2024-11-14T22:13:20.000Z"
@@ -41,10 +43,10 @@ console.log(date.toISOString());
 Pack IDs into 16 bytes for compact storage. Sort order is preserved — `memcmp` on the binary bytes gives the same ordering as string comparison.
 
 ```typescript
-import { generateId } from "sparkid";
+import { sparkid } from "sparkid";
 import { toBytes, fromBytes } from "sparkid/binary";
 
-const id = generateId();
+const id = sparkid();
 
 const bytes = toBytes(id);    // Uint8Array(16)
 const restored = fromBytes(bytes);
@@ -77,7 +79,7 @@ Each ID is composed of three parts:
 
 ## Ordering guarantees
 
-IDs from `generateId()` and `generateIdAt()` are **strictly monotonically increasing** within one loaded copy of the module — every ID is lexicographically greater than the one before it. In a typical app that loads sparkid once per thread, this covers every ID that thread generates.
+IDs from `sparkid()` and `sparkidAt()` are **strictly monotonically increasing** within one loaded copy of the module — every ID is lexicographically greater than the one before it. In a typical app that loads sparkid once per thread, this covers every ID that thread generates.
 
 Each copy keeps its own counter, so IDs from **different copies** are **unique but not ordered** relative to each other within the same millisecond. A single process can load more than one copy:
 

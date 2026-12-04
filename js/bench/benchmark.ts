@@ -1,4 +1,4 @@
-import { generateId } from "../src/index";
+import { sparkid } from "../src/index";
 import { toBytes, fromBytes } from "../src/binary";
 import { writeFileSync } from "node:fs";
 
@@ -29,7 +29,7 @@ function verify(): void {
   const ids = new Set<string>();
 
   for (let i = 0; i < 50_000; i++) {
-    const id = generateId();
+    const id = sparkid();
 
     if (id.length !== 21) {
       throw new Error(`wrong length: ${id} (${id.length})`);
@@ -48,9 +48,9 @@ function verify(): void {
   console.log("correctness: 50,000 IDs valid, unique, correct charset");
 
   // Monotonicity (burst within same millisecond)
-  let prev = generateId();
+  let prev = sparkid();
   for (let i = 1; i < 10_000; i++) {
-    const curr = generateId();
+    const curr = sparkid();
     if (curr <= prev) {
       throw new Error(`not monotonic at ${i}: ${prev} >= ${curr}`);
     }
@@ -59,9 +59,9 @@ function verify(): void {
   console.log("correctness: monotonicity OK (10,000 burst IDs)");
 
   // Sortability (across milliseconds)
-  const batchA = Array.from({ length: 10 }, () => generateId());
+  const batchA = Array.from({ length: 10 }, () => sparkid());
   setTimeout(() => {
-    const batchB = Array.from({ length: 10 }, () => generateId());
+    const batchB = Array.from({ length: 10 }, () => sparkid());
     const maxA = batchA.sort()[batchA.length - 1];
     const minB = batchB.sort()[0];
     if (maxA >= minB) {
@@ -140,7 +140,7 @@ function benchmark(): void {
   console.log(`trials:      ${TRIALS}`);
   console.log();
 
-  const { medianUs, medianThroughput } = benchCandidate(generateId, true);
+  const { medianUs, medianThroughput } = benchCandidate(sparkid, true);
 
   console.log();
   console.log(
@@ -152,14 +152,14 @@ function benchmark(): void {
 
   console.log("sample IDs:");
   for (let i = 0; i < 5; i++) {
-    console.log(`  ${generateId()}`);
+    console.log(`  ${sparkid()}`);
   }
 }
 
 // --- Generate + consume benchmark ---
 
 // Generation alone does not show what an ID costs to use: V8 flattens a rope
-// (cons-string) when these consumers read it, so how `generateId` builds its
+// (cons-string) when these consumers read it, so how `sparkid` builds its
 // string shows up here, not in the generate-only number above. Each case has
 // its own loop so V8's call-site feedback from one cannot slow the next.
 function benchmarkConsume(): void {
@@ -173,7 +173,7 @@ function benchmarkConsume(): void {
     "generate only",
     measure((count) => {
       for (let i = 0; i < count; i++) {
-        checksum += generateId().length;
+        checksum += sparkid().length;
       }
     }),
   );
@@ -181,7 +181,7 @@ function benchmarkConsume(): void {
     "+ JSON.stringify",
     measure((count) => {
       for (let i = 0; i < count; i++) {
-        checksum += JSON.stringify(generateId()).length;
+        checksum += JSON.stringify(sparkid()).length;
       }
     }),
   );
@@ -189,7 +189,7 @@ function benchmarkConsume(): void {
     "+ Buffer.byteLength",
     measure((count) => {
       for (let i = 0; i < count; i++) {
-        checksum += Buffer.byteLength(generateId());
+        checksum += Buffer.byteLength(sparkid());
       }
     }),
   );
@@ -209,7 +209,7 @@ function benchmarkBinary(): void {
 
   // Pre-generate IDs for toBytes benchmark.
   // Warmup indexes ids directly, so this relies on WARMUP <= ITERATIONS.
-  const ids = Array.from({ length: ITERATIONS }, () => generateId());
+  const ids = Array.from({ length: ITERATIONS }, () => sparkid());
 
   // Pre-generate binary for fromBytes benchmark
   const binaries = ids.map(toBytes);
@@ -254,7 +254,7 @@ async function runComparison(): Promise<void> {
   const candidates: Candidate[] = [
     {
       name: "sparkid",
-      generate: generateId,
+      generate: sparkid,
       length: "21",
       sortable: "yes",
       format: "Base58",

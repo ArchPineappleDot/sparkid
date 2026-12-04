@@ -7,14 +7,14 @@ const exampleIds = [
   "1ogVp65w9A5sybUGyUfuc",
 ];
 
-const codeJs = `<span class="kw">import</span> { generateId } <span class="kw">from</span> <span class="str">"sparkid"</span>;
+const codeJs = `<span class="kw">import</span> { sparkid } <span class="kw">from</span> <span class="str">"sparkid"</span>;
 
-<span class="kw">const</span> id = <span class="fn">generateId</span>();
+<span class="kw">const</span> id = <span class="fn">sparkid</span>();
 <span class="cmt">// → "1ogVp65qEuNUygJHecWi9"</span>`;
 
-const codePython = `<span class="kw">from</span> sparkid <span class="kw">import</span> generate_id
+const codePython = `<span class="kw">from</span> sparkid <span class="kw">import</span> sparkid
 
-id = <span class="fn">generate_id</span>()
+id = <span class="fn">sparkid</span>()
 <span class="cmt"># → "1ogVp65qEuNUygJHecWi9"</span>`;
 
 const codeRust = `<span class="kw">use</span> sparkid::SparkId;

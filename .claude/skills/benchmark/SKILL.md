@@ -17,7 +17,7 @@ All commands run from the `js/` directory.
 
 | Command | What it measures |
 |---|---|
-| `npm run bench` | sparkid `generateId()` throughput (1M iterations, 5 trials) + binary `toBytes`/`fromBytes` |
+| `npm run bench` | sparkid `sparkid()` throughput (1M iterations, 5 trials) + binary `toBytes`/`fromBytes` |
 | `npm run bench:compare` | sparkid vs uuid v4, uuid v7, nanoid, ulid (100K iterations) |
 | `npm run bench:binary` | Binary encoding/decoding only (`toBytes`/`fromBytes`) |
 
@@ -27,7 +27,7 @@ All commands run from the `python/` directory. Requires Python 3.14+ for `--comp
 
 | Command | What it measures |
 |---|---|
-| `uv run python bench/benchmark.py` | sparkid `generate_id()` throughput (1M iterations, 5 trials) |
+| `uv run python bench/benchmark.py` | sparkid `IdGenerator()` throughput (1M iterations, 5 trials) |
 | `uv run python bench/benchmark.py --compare` | sparkid vs uuid4, uuid7, nanoid, ulid, ksuid |
 | `uv run python bench/benchmark.py --binary` | Binary encoding/decoding only (`to_bytes`/`from_bytes`) |
 
