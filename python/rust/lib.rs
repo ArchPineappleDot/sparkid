@@ -1,10 +1,14 @@
 use std::cell::UnsafeCell;
 use std::str::FromStr;
 
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString};
 
-use sparkid::{IdGenerator, SparkId};
+use sparkid::{IdGenerator, SparkId, MAX_TIMESTAMP};
+
+/// Length of a SparkId's binary form, in bytes.
+const BINARY_LENGTH: usize = 16;
 
 /// Allocate a Python string and write the SparkId directly into it.
 ///
@@ -18,16 +22,18 @@ use sparkid::{IdGenerator, SparkId};
 #[inline(always)]
 fn sparkid_to_pystring<'py>(py: Python<'py>, id: SparkId) -> PyResult<Bound<'py, PyString>> {
     use pyo3::ffi;
-    const ID_LENGTH: isize = 21;
-    const ID_LENGTH_USIZE: usize = 21;
+    // Length of a SparkId string, in characters (and bytes: the alphabet is ASCII).
+    const ID_LENGTH: usize = 21;
+    // Highest code point in the string; 127 makes CPython allocate compact ASCII.
+    const MAX_CODE_POINT: ffi::Py_UCS4 = 127;
     unsafe {
-        let ptr = ffi::PyUnicode_New(ID_LENGTH, 127);
+        let ptr = ffi::PyUnicode_New(ID_LENGTH as ffi::Py_ssize_t, MAX_CODE_POINT);
         // Must be a real check, not a debug_assert: PyUnicode_New returns NULL
         // (with MemoryError set) on allocation failure, and writing through
         // PyUnicode_DATA(NULL) would be UB. This turns NULL into Err(PyErr)
         // before the pointer is dereferenced.
         let string = Bound::from_owned_ptr_or_err(py, ptr)?;
-        let data = ffi::PyUnicode_DATA(string.as_ptr()) as *mut [u8; ID_LENGTH_USIZE];
+        let data = ffi::PyUnicode_DATA(string.as_ptr()) as *mut [u8; ID_LENGTH];
         id.encode_utf8(&mut *data);
         Ok(string.downcast_into_unchecked())
     }
@@ -40,18 +46,38 @@ fn sparkid_to_pystring<'py>(py: Python<'py>, id: SparkId) -> PyResult<Bound<'py,
     Ok(PyString::new(py, &*id_str))
 }
 
-/// Maximum encodable timestamp: 58^8 - 1
-const MAX_TIMESTAMP: u64 = 128_063_081_718_015;
-
 thread_local! {
     static LOCAL_GEN: UnsafeCell<IdGenerator> = UnsafeCell::new(IdGenerator::new());
 }
 
-/// Validate timestamp range before passing to Rust (which would panic).
+/// Run `operation` with exclusive access to this thread's generator.
+///
+/// `operation` must only call `IdGenerator` methods: no Python, and no nested
+/// `with_local_generator`. Convert the result to a Python object after this
+/// returns, not inside `operation`.
+#[inline(always)]
+fn with_local_generator<T>(operation: impl FnOnce(&mut IdGenerator) -> T) -> T {
+    LOCAL_GEN.with(|cell| {
+        // SAFETY: `thread_local!` gives each OS thread its own cell, so no
+        // other thread can alias it. Every caller's closure only calls
+        // `IdGenerator` methods, which never reach `with_local_generator`,
+        // so no second `&mut` can be created while this one is live.
+        let generator = unsafe { &mut *cell.get() };
+        operation(generator)
+    })
+}
+
+/// Map a SparkId parse error to Python's `ValueError`.
+#[inline]
+fn to_value_error(error: impl std::fmt::Display) -> PyErr {
+    PyValueError::new_err(error.to_string())
+}
+
+/// Check the range before calling `next_id_at`, which panics past `MAX_TIMESTAMP`.
 #[inline]
 fn validate_timestamp(timestamp_ms: i64) -> PyResult<u64> {
     if timestamp_ms < 0 || timestamp_ms as u64 > MAX_TIMESTAMP {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+        return Err(PyValueError::new_err(format!(
             "Timestamp out of range: {} (valid range: 0 to {})",
             timestamp_ms, MAX_TIMESTAMP
         )));
@@ -84,8 +110,8 @@ impl PyIdGenerator {
     // borrow is held: a re-entrant call would get "Already borrowed", and a
     // fork from there would leave the child's `reset()` unable to borrow.
     fn generate_at<'py>(slf: &Bound<'py, Self>, timestamp_ms: i64) -> PyResult<Bound<'py, PyString>> {
-        let ts = validate_timestamp(timestamp_ms)?;
-        let id = slf.try_borrow_mut()?.inner.next_id_at(ts);
+        let timestamp = validate_timestamp(timestamp_ms)?;
+        let id = slf.try_borrow_mut()?.inner.next_id_at(timestamp);
         sparkid_to_pystring(slf.py(), id)
     }
 
@@ -96,65 +122,45 @@ impl PyIdGenerator {
 
 #[pyfunction]
 fn generate_id(py: Python<'_>) -> PyResult<Bound<'_, PyString>> {
-    LOCAL_GEN.with(|gen| {
-        // SAFETY: thread_local guarantees single-thread access; no re-entrant calls.
-        let gen = unsafe { &mut *gen.get() };
-        let id = gen.next_id();
-        sparkid_to_pystring(py, id)
-    })
+    let id = with_local_generator(|generator| generator.next_id());
+    sparkid_to_pystring(py, id)
 }
 
 #[pyfunction]
 fn generate_id_at(py: Python<'_>, timestamp_ms: i64) -> PyResult<Bound<'_, PyString>> {
-    let ts = validate_timestamp(timestamp_ms)?;
-    LOCAL_GEN.with(|gen| {
-        // SAFETY: thread_local guarantees single-thread access; no re-entrant calls.
-        let gen = unsafe { &mut *gen.get() };
-        let id = gen.next_id_at(ts);
-        sparkid_to_pystring(py, id)
-    })
+    let timestamp = validate_timestamp(timestamp_ms)?;
+    let id = with_local_generator(|generator| generator.next_id_at(timestamp));
+    sparkid_to_pystring(py, id)
 }
 
 #[pyfunction]
 fn extract_timestamp_ms(id: &str) -> PyResult<u64> {
-    let spark_id = SparkId::from_str(id).map_err(|e| {
-        pyo3::exceptions::PyValueError::new_err(e.to_string())
-    })?;
+    let spark_id = SparkId::from_str(id).map_err(to_value_error)?;
     Ok(spark_id.timestamp_ms())
 }
 
 #[pyfunction]
 fn to_bytes<'py>(py: Python<'py>, id: &str) -> PyResult<Bound<'py, PyBytes>> {
-    let spark_id = SparkId::from_str(id).map_err(|e| {
-        pyo3::exceptions::PyValueError::new_err(e.to_string())
-    })?;
+    let spark_id = SparkId::from_str(id).map_err(to_value_error)?;
     let bytes = spark_id.to_bytes();
     Ok(PyBytes::new(py, &bytes))
 }
 
 #[pyfunction]
 fn from_bytes<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyString>> {
-    if data.len() != 16 {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "invalid binary length: expected 16, got {}",
+    let bytes: [u8; BINARY_LENGTH] = data.try_into().map_err(|_| {
+        PyValueError::new_err(format!(
+            "invalid binary length: expected {BINARY_LENGTH}, got {}",
             data.len()
-        )));
-    }
-    let mut arr = [0u8; 16];
-    arr.copy_from_slice(data);
-    let spark_id = SparkId::from_bytes(arr).map_err(|e| {
-        pyo3::exceptions::PyValueError::new_err(e.to_string())
+        ))
     })?;
+    let spark_id = SparkId::from_bytes(bytes).map_err(to_value_error)?;
     sparkid_to_pystring(py, spark_id)
 }
 
 #[pyfunction]
 fn reset_thread_local() {
-    LOCAL_GEN.with(|gen| {
-        // SAFETY: thread_local guarantees single-thread access; no re-entrant calls.
-        let gen = unsafe { &mut *gen.get() };
-        *gen = IdGenerator::new();
-    });
+    with_local_generator(|generator| *generator = IdGenerator::new());
 }
 
 /// `gil_used = false`: without it, PyO3 defaults to `true` and importing this

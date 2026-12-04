@@ -1,6 +1,4 @@
-use sparkid::{IdGenerator, ParseSparkIdError, SparkId};
-
-const MAX_TIMESTAMP: u64 = 128_063_081_718_015;
+use sparkid::{IdGenerator, ParseSparkIdError, SparkId, MAX_TIMESTAMP};
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -342,6 +340,12 @@ fn test_monotonic_at_timestamp_zero_from_fresh_generator() {
         assert!(id > previous, "{id} not greater than {previous}");
         previous = id;
     }
+}
+
+#[test]
+fn test_max_timestamp_is_largest_eight_char_value() {
+    const TIMESTAMP_CHAR_COUNT: u32 = 8;
+    assert_eq!(MAX_TIMESTAMP, (BASE as u64).pow(TIMESTAMP_CHAR_COUNT) - 1);
 }
 
 #[test]

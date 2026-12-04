@@ -204,16 +204,6 @@ class TestTimestampValidation:
         with pytest.raises(ValueError, match="Timestamp out of range"):
             gen.generate_at(MAX_TIMESTAMP + 1)
 
-    def test_counter_overflow_at_max_timestamp_raises(self):
-        """Counter overflow at MAX_TIMESTAMP would need to bump timestamp past max.
-        This is tested indirectly — the Rust implementation handles this internally
-        by panicking, but we validate the timestamp range before passing to Rust."""
-        import pytest
-
-        gen = IdGenerator()
-        with pytest.raises(ValueError):
-            gen.generate_at(MAX_TIMESTAMP + 1)
-
 
 # ---------------------------------------------------------------------------
 # Counter monotonicity

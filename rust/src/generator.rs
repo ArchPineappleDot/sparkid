@@ -64,8 +64,12 @@ const PACKED_BYTE_COUNT: usize = 16;
 //   field 0                             padding (not set)
 const FIELD_MSB_MASK: u128 = 0x82082082082082082082082082082080;
 
-// Maximum encodable timestamp: 58^8 - 1 (8 Base58 chars)
-const MAX_TIMESTAMP: u64 = BASE.pow(TIMESTAMP_CHAR_COUNT as u32) - 1; // 128_063_081_718_015
+/// Largest timestamp (milliseconds since Unix epoch) a [`SparkId`] can encode:
+/// 58^8 - 1 = 128_063_081_718_015, about the year 6028.
+///
+/// [`IdGenerator::next_id_at`] panics for larger timestamps, so callers taking
+/// untrusted input can check against this first.
+pub const MAX_TIMESTAMP: u64 = BASE.pow(TIMESTAMP_CHAR_COUNT as u32) - 1;
 
 // Derived layout constants
 const COUNTER_HEAD_CHAR_COUNT: usize = COUNTER_CHAR_COUNT - 1;
@@ -736,6 +740,12 @@ impl IdGenerator {
     /// increasing timestamp. If the provided timestamp is less than the last
     /// seen timestamp, the generator treats it as a clock regression and
     /// increments the counter instead.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `timestamp_ms` exceeds [`MAX_TIMESTAMP`], or if the counter
+    /// overflows while the generator is already at `MAX_TIMESTAMP`. The
+    /// generator is left unchanged, so it panics again on retry.
     ///
     /// # Examples
     ///
