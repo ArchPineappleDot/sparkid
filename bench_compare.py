@@ -9,11 +9,12 @@ Usage:
 """
 
 import argparse
+import json
 import os
-import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 try:
@@ -57,62 +58,67 @@ def _which(cmd: str) -> str:
     return found
 
 
-# ── name normalisation ────────────────────────────────────────────────────────
+# ── benchmark runners ─────────────────────────────────────────────────────────
+#
+# Each runner returns ``{generator name: median ids/sec}``, or ``{}`` if the
+# benchmark couldn't run or failed. JS and Python write that mapping as JSON
+# (``--json <path>``); Rust results are read from the estimate files Criterion
+# writes after each run.
+# Nothing is parsed from human-readable output, so locale and table layout
+# don't matter.
 
-_NAME_MAP: dict[str, str] = {
-    "sparkid": "sparkid",
-    "uuid v4": "UUID v4",
-    "uuid4": "UUID v4",
+# Criterion benchmark ids (rust/benches/benchmark.rs) that differ from the
+# display names used by the JS and Python benchmarks.
+_RUST_DISPLAY_NAMES: dict[str, str] = {
     "uuid_v4": "UUID v4",
-    "uuid v7": "UUID v7",
-    "uuid7": "UUID v7",
     "uuid_v7": "UUID v7",
-    "nanoid": "nanoid",
-    "ulid": "ulid",
-    "cuid2": "cuid2",
 }
 
-
-def _norm(name: str) -> str:
-    return _NAME_MAP.get(name.lower().strip(), name.strip())
-
-
-# ── benchmark runners ─────────────────────────────────────────────────────────
+_RUST_BENCHMARK_GROUP = "id_generators"
+_NANOSECONDS_PER_SECOND = 1e9
 
 
-def run_js() -> str:
+def _read_json_results(path: Path) -> dict[str, float]:
+    """Load a ``{name: ids_per_sec}`` file written by a JS/Python benchmark."""
+    if not path.exists():
+        return {}
+    with path.open() as json_file:
+        return {name: float(value) for name, value in json.load(json_file).items()}
+
+
+def run_js(json_path: Path) -> dict[str, float]:
     print("▶  Running JS comparison benchmark …", flush=True)
     try:
         npm = _which("npm")
     except FileNotFoundError as exc:
         print(f"   ⚠ {exc}", file=sys.stderr)
-        return ""
+        return {}
     # Ensure dev dependencies (tsx, uuid, nanoid, ulid) are installed
     if not (JS_DIR / "node_modules" / ".bin" / "tsx").exists():
         print("   installing JS dependencies …", flush=True)
         subprocess.run([npm, "install"], cwd=JS_DIR, check=True, capture_output=True)
     result = subprocess.run(
-        [npm, "run", "bench:compare"],
+        [npm, "run", "bench:compare", "--", "--json", str(json_path)],
         cwd=JS_DIR,
         capture_output=True,
         text=True,
     )
-    output = result.stdout + result.stderr
     if result.returncode != 0:
         print(
             f"   ⚠ JS benchmark exited with code {result.returncode}", file=sys.stderr
         )
         print(result.stderr[:_MAX_ERROR_OUTPUT_CHARS], file=sys.stderr)
-    return output
+        return {}
+    return _read_json_results(json_path)
 
 
-def run_python() -> str:
+def run_python(json_path: Path) -> dict[str, float]:
     print("▶  Running Python comparison benchmark …", flush=True)
     try:
         uv = _which("uv")
     except FileNotFoundError as exc:
         print(f"   ⚠ {exc}", file=sys.stderr)
-        return ""
+        return {}
     # Ensure all benchmark dependencies are installed in the uv environment
     sync = subprocess.run(
         [uv, "sync", "--all-groups"],
@@ -125,117 +131,65 @@ def run_python() -> str:
             file=sys.stderr,
         )
     result = subprocess.run(
-        [uv, "run", "python", "bench/benchmark.py", "--compare"],
+        [
+            uv,
+            "run",
+            "python",
+            "bench/benchmark.py",
+            "--compare",
+            "--json",
+            str(json_path),
+        ],
         cwd=PYTHON_DIR,
         capture_output=True,
         text=True,
     )
-    output = result.stdout + result.stderr
     if result.returncode != 0:
         print(
             f"   ⚠ Python benchmark exited with code {result.returncode}",
             file=sys.stderr,
         )
         print(result.stderr[:_MAX_ERROR_OUTPUT_CHARS], file=sys.stderr)
-    return output
+        return {}
+    return _read_json_results(json_path)
 
 
-def run_rust() -> str:
+def _read_criterion_results(group_directory: Path) -> dict[str, float]:
+    """Read the median time per iteration of each benchmark in *group_directory*."""
+    results: dict[str, float] = {}
+    for estimates_path in sorted(group_directory.glob("*/new/estimates.json")):
+        with estimates_path.open() as estimates_file:
+            median_ns = json.load(estimates_file)["median"]["point_estimate"]
+        if median_ns > 0:
+            benchmark_id = estimates_path.parent.parent.name
+            name = _RUST_DISPLAY_NAMES.get(benchmark_id, benchmark_id)
+            results[name] = _NANOSECONDS_PER_SECOND / median_ns
+    return results
+
+
+def run_rust(criterion_home: Path) -> dict[str, float]:
     print("▶  Running Rust comparison benchmark …", flush=True)
     try:
         cargo = _which("cargo")
     except FileNotFoundError as exc:
         print(f"   ⚠ {exc}", file=sys.stderr)
-        return ""
+        return {}
+    # A fresh CRITERION_HOME tells Criterion exactly where to write, and
+    # guarantees nothing in it is left over from an earlier run.
     result = subprocess.run(
-        [cargo, "bench", "--bench", "benchmark", "--", "id_generators"],
+        [cargo, "bench", "--bench", "benchmark", "--", _RUST_BENCHMARK_GROUP],
         cwd=RUST_DIR,
         capture_output=True,
         text=True,
+        env={**os.environ, "CRITERION_HOME": str(criterion_home)},
     )
-    # Criterion writes results to stderr; stdout may contain compile output
-    output = result.stdout + result.stderr
     if result.returncode != 0:
         print(
             f"   ⚠ Rust benchmark exited with code {result.returncode}", file=sys.stderr
         )
-    return output
-
-
-# ── parsers ───────────────────────────────────────────────────────────────────
-
-
-def parse_js_python(output: str) -> dict[str, float]:
-    """
-    Parse the tabular output from the JS / Python comparison benchmarks.
-
-    Looks for lines after the long ``---`` separator in the table and extracts
-    the generator name (first field) and throughput in ids/sec (third field).
-
-    Returns ``{normalised_name: ids_per_sec}``.
-    """
-    results: dict[str, float] = {}
-    in_table = False
-    for line in output.splitlines():
-        stripped = line.strip()
-        if re.match(r"^-{20,}", stripped):
-            in_table = True
-            continue
-        if in_table:
-            if not stripped:
-                break
-            # Fields are separated by two or more spaces
-            parts = re.split(r"\s{2,}", stripped)
-            if len(parts) >= 3:
-                name = parts[0].strip()
-                tp_raw = parts[2].replace(",", "").strip()
-                try:
-                    tp = float(tp_raw)
-                    results[_norm(name)] = tp
-                except ValueError:
-                    pass
-    return results
-
-
-def parse_rust(output: str) -> dict[str, float]:
-    """
-    Parse Criterion output for the ``id_generators`` benchmark group.
-
-    Extracts the median (central) time estimate and converts it to ids/sec.
-
-    Returns ``{normalised_name: ids_per_sec}``.
-    """
-    _UNIT_TO_SECS = {
-        "ps": 1e-12,
-        "ns": 1e-9,
-        "µs": 1e-6,
-        "us": 1e-6,
-        "ms": 1e-3,
-        "s": 1.0,
-    }
-
-    results: dict[str, float] = {}
-    lines = output.splitlines()
-    for i, line in enumerate(lines):
-        m = re.match(r"\s*id_generators/(\S+)", line)
-        if not m:
-            continue
-        raw_name = m.group(1)
-        # Time may be on the same line or the next non-blank line
-        search_lines = [line] + ([lines[i + 1]] if i + 1 < len(lines) else [])
-        for tline in search_lines:
-            tm = re.search(
-                r"time:\s+\[\s*[\d.]+\s*\S+\s+([\d.]+)\s*(\S+)\s+[\d.]+\s*\S+\s*\]",
-                tline,
-            )
-            if tm:
-                value = float(tm.group(1))
-                unit = tm.group(2).strip()
-                secs = value * _UNIT_TO_SECS.get(unit, 1.0)
-                if secs > 0:
-                    results[_norm(raw_name)] = 1.0 / secs
-                break
-    return results
+        print(result.stderr[-_MAX_ERROR_OUTPUT_CHARS:], file=sys.stderr)
+        return {}
+    return _read_criterion_results(criterion_home / _RUST_BENCHMARK_GROUP)
 
 
 # ── chart ─────────────────────────────────────────────────────────────────────
@@ -473,23 +427,40 @@ def main() -> None:
     )
     parser.add_argument("--skip-rust", action="store_true", help="Skip Rust benchmark")
     args = parser.parse_args()
+    if args.skip_js and args.skip_python and args.skip_rust:
+        sys.exit("Nothing to do: every benchmark is skipped.")
 
-    js_raw = run_js() if not args.skip_js else ""
-    py_raw = run_python() if not args.skip_python else ""
-    rust_raw = run_rust() if not args.skip_rust else ""
-
-    js = parse_js_python(js_raw) if js_raw else {}
-    py = parse_js_python(py_raw) if py_raw else {}
-    rust = parse_rust(rust_raw) if rust_raw else {}
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        js = {} if args.skip_js else run_js(Path(temporary_directory) / "js.json")
+        python = (
+            {}
+            if args.skip_python
+            else run_python(Path(temporary_directory) / "python.json")
+        )
+        rust = (
+            {}
+            if args.skip_rust
+            else run_rust(Path(temporary_directory) / "criterion")
+        )
 
     print(f"\n  JS results     : {js}")
-    print(f"  Python results : {py}")
+    print(f"  Python results : {python}")
     print(f"  Rust results   : {rust}")
 
-    if not any([js, py, rust]):
-        sys.exit("No benchmark data collected — check the output above.")
+    # A language that ran but produced nothing would otherwise show up as an
+    # empty panel in the chart, so stop instead of writing a misleading image.
+    missing: list[str] = []
+    if not args.skip_js and not js:
+        missing.append("  JS: no results (pass --skip-js to leave it out)")
+    if not args.skip_python and not python:
+        missing.append("  Python: no results (pass --skip-python to leave it out)")
+    if not args.skip_rust and not rust:
+        missing.append("  Rust: no results (pass --skip-rust to leave it out)")
+    if missing:
+        summary = "\n".join(missing)
+        sys.exit(f"Benchmark data missing — check the output above.\n{summary}")
 
-    make_chart(js, py, rust, args.out)
+    make_chart(js, python, rust, args.out)
 
 
 if __name__ == "__main__":

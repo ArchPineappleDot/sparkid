@@ -2,6 +2,7 @@
 
 import argparse
 import importlib
+import json
 import sys
 import time
 import uuid
@@ -121,7 +122,7 @@ def benchmark() -> None:
         print(f"  {generate_id()}")
 
 
-def run_comparison() -> None:
+def run_comparison(json_output_path: str | None = None) -> None:
     """Run comparison benchmark across multiple ID generators."""
     print()
     print("=== ID Generator Comparison ===")
@@ -144,7 +145,7 @@ def run_comparison() -> None:
     # uuid4 (stdlib)
     candidates.append(
         {
-            "name": "uuid4",
+            "name": "UUID v4",
             "generate": lambda: str(uuid.uuid4()),
             "length": "36",
             "sortable": "no",
@@ -155,7 +156,7 @@ def run_comparison() -> None:
     # uuid7 (Python 3.14+ stdlib)
     candidates.append(
         {
-            "name": "uuid7",
+            "name": "UUID v7",
             "generate": lambda: str(uuid.uuid7()),
             "length": "36",
             "sortable": "yes",
@@ -277,6 +278,11 @@ def run_comparison() -> None:
 
     print()
 
+    if json_output_path is not None:
+        throughput_by_name = {str(r["name"]): r["median_throughput"] for r in rows}
+        with open(json_output_path, "w") as json_file:
+            json.dump(throughput_by_name, json_file, indent=2)
+
 
 def benchmark_binary() -> None:
     """Benchmark binary encoding/decoding."""
@@ -318,7 +324,14 @@ if __name__ == "__main__":
         action="store_true",
         help="Benchmark binary encoding/decoding",
     )
+    parser.add_argument(
+        "--json",
+        metavar="PATH",
+        help="With --compare, also write {generator name: median ids/sec} to PATH",
+    )
     args = parser.parse_args()
+    if args.json is not None and not args.compare:
+        parser.error("--json requires --compare")
 
     if args.compare:
         ITERATIONS = 100_000
@@ -326,7 +339,7 @@ if __name__ == "__main__":
 
     verify()
     if args.compare:
-        run_comparison()
+        run_comparison(args.json)
     elif args.binary:
         benchmark_binary()
     else:

@@ -1,10 +1,24 @@
 /// <reference types="node" />
 import { generateId } from "../src/index";
 import { toBytes, fromBytes } from "../src/binary";
+import { writeFileSync } from "node:fs";
 
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const compareMode = process.argv.includes("--compare");
 const binaryMode = process.argv.includes("--binary");
+const JSON_FLAG = "--json";
+const jsonFlagIndex = process.argv.indexOf(JSON_FLAG);
+// --json <path>: also write {generator name: median ids/sec} for bench_compare.py
+const jsonOutputPath =
+  jsonFlagIndex === -1 ? undefined : process.argv[jsonFlagIndex + 1];
+if (
+  jsonFlagIndex !== -1 &&
+  (!jsonOutputPath || jsonOutputPath.startsWith("-") || !compareMode)
+) {
+  throw new Error(`usage: --compare ${JSON_FLAG} <path>`);
+}
+// Fixed locale so output doesn't vary with the system's LANG / LC_ALL
+const NUMBER_LOCALE = "en-US";
 const ITERATIONS = compareMode ? 100_000 : 1_000_000;
 const WARMUP = compareMode ? 1_000 : 10_000;
 const TRIALS = 5;
@@ -98,7 +112,7 @@ function measure(
     if (verbose) {
       const throughput = Math.round(ITERATIONS / (elapsedNs / 1_000_000_000));
       console.log(
-        `  trial ${trial + 1}: ${perCallUs.toFixed(3)} µs/call  ${throughput.toLocaleString()} ids/sec`,
+        `  trial ${trial + 1}: ${perCallUs.toFixed(3)} µs/call  ${throughput.toLocaleString(NUMBER_LOCALE)} ids/sec`,
       );
     }
   }
@@ -122,8 +136,8 @@ function benchCandidate(
 // --- Single-generator benchmark ---
 
 function benchmark(): void {
-  console.log(`warmup:      ${WARMUP.toLocaleString()} calls`);
-  console.log(`iterations:  ${ITERATIONS.toLocaleString()} per trial`);
+  console.log(`warmup:      ${WARMUP.toLocaleString(NUMBER_LOCALE)} calls`);
+  console.log(`iterations:  ${ITERATIONS.toLocaleString(NUMBER_LOCALE)} per trial`);
   console.log(`trials:      ${TRIALS}`);
   console.log();
 
@@ -131,7 +145,7 @@ function benchmark(): void {
 
   console.log();
   console.log(
-    `  median: ${medianUs.toFixed(3)} µs/call  ${medianThroughput.toLocaleString()} ids/sec`,
+    `  median: ${medianUs.toFixed(3)} µs/call  ${medianThroughput.toLocaleString(NUMBER_LOCALE)} ids/sec`,
   );
   console.log();
 
@@ -161,7 +175,7 @@ function benchmarkBinary(): void {
     }
   });
   console.log(
-    `  toBytes:   ${toBytesResult.medianUs.toFixed(3)} µs/call  ${toBytesResult.medianThroughput.toLocaleString()} ops/sec`,
+    `  toBytes:   ${toBytesResult.medianUs.toFixed(3)} µs/call  ${toBytesResult.medianThroughput.toLocaleString(NUMBER_LOCALE)} ops/sec`,
   );
 
   const fromBytesResult = measure((count) => {
@@ -170,7 +184,7 @@ function benchmarkBinary(): void {
     }
   });
   console.log(
-    `  fromBytes: ${fromBytesResult.medianUs.toFixed(3)} µs/call  ${fromBytesResult.medianThroughput.toLocaleString()} ops/sec`,
+    `  fromBytes: ${fromBytesResult.medianUs.toFixed(3)} µs/call  ${fromBytesResult.medianThroughput.toLocaleString(NUMBER_LOCALE)} ops/sec`,
   );
 }
 
@@ -187,8 +201,8 @@ interface Candidate {
 async function runComparison(): Promise<void> {
   console.log("=== ID Generator Comparison ===");
   console.log();
-  console.log(`warmup:      ${WARMUP.toLocaleString()} calls`);
-  console.log(`iterations:  ${ITERATIONS.toLocaleString()} per trial`);
+  console.log(`warmup:      ${WARMUP.toLocaleString(NUMBER_LOCALE)} calls`);
+  console.log(`iterations:  ${ITERATIONS.toLocaleString(NUMBER_LOCALE)} per trial`);
   console.log(`trials:      ${TRIALS}`);
   console.log();
 
@@ -204,7 +218,7 @@ async function runComparison(): Promise<void> {
 
   // uuid v4 (crypto.randomUUID — built-in, always available)
   candidates.push({
-    name: "uuid v4",
+    name: "UUID v4",
     generate: () => crypto.randomUUID(),
     length: "36",
     sortable: "no",
@@ -215,7 +229,7 @@ async function runComparison(): Promise<void> {
   try {
     const { v7 } = await import("uuid");
     candidates.push({
-      name: "uuid v7",
+      name: "UUID v7",
       generate: v7,
       length: "36",
       sortable: "yes",
@@ -268,7 +282,7 @@ async function runComparison(): Promise<void> {
   for (const c of candidates) {
     process.stdout.write(`  benchmarking ${c.name}...`);
     const { medianUs, medianThroughput } = benchCandidate(c.generate);
-    console.log(` ${medianThroughput.toLocaleString()} ids/sec`);
+    console.log(` ${medianThroughput.toLocaleString(NUMBER_LOCALE)} ids/sec`);
     rows.push({
       name: c.name,
       medianUs,
@@ -312,7 +326,7 @@ async function runComparison(): Promise<void> {
       [
         r.name.padEnd(nameW),
         r.medianUs.toFixed(3).padStart(usW),
-        r.medianThroughput.toLocaleString().padStart(tpW),
+        r.medianThroughput.toLocaleString(NUMBER_LOCALE).padStart(tpW),
         r.length.padStart(lenW),
         r.sortable.padStart(sortW),
         r.format.padEnd(fmtW),
@@ -322,6 +336,13 @@ async function runComparison(): Promise<void> {
   }
 
   console.log();
+
+  if (jsonOutputPath) {
+    const throughputByName = Object.fromEntries(
+      rows.map((r) => [r.name, r.medianThroughput]),
+    );
+    writeFileSync(jsonOutputPath, JSON.stringify(throughputByName, null, 2));
+  }
 }
 
 verify();
