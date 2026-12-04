@@ -26,8 +26,6 @@ rand = { version = "0.9.2", default-features = false, features = [
 serde = { version = "1.0.228", default-features = false, optional = true }
 
 [dev-dependencies]
-# Keeps `std` on for tests and doctests under `--no-default-features`.
-sparkid = { path = "." }
 criterion = { version = "0.5", features = ["html_reports"] }
 uuid = { version = "1", features = ["v4", "v7"] }
 ulid = "1"
