@@ -88,11 +88,11 @@ both variants before explaining the result.
 ### Rust — prefix-sum compaction in `refill_random`
 
 **How measured.** An unpublished Criterion microbench calling
-`refill_random_test()` in a loop (via `test-internals`), plus `fill_bytes` of a
-same-sized buffer alone to split RNG from compaction cost. Apple Silicon
-(arm64), rustc 1.98. Each variant ran once, sequentially, not interleaved, so
-small differences here are one-shot numbers, not A/B-confirmed. The same
-applies to the next entry.
+`refill_random()` in a loop (via a since-removed `test-internals` feature),
+plus `fill_bytes` of a same-sized buffer alone to split RNG from compaction
+cost. Apple Silicon (arm64), rustc 1.98. Each variant ran once,
+sequentially, not interleaved, so small differences here are one-shot numbers,
+not A/B-confirmed. The same applies to the next entry.
 
 **Context.** `refill_random` packs 3 RNG bytes into 4 six-bit candidates. On
 arm64, `StdRng::fill_bytes` of the 12,288 raw bytes takes ~7.8 µs and

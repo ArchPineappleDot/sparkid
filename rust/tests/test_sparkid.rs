@@ -2,7 +2,6 @@ use sparkid::{IdGenerator, ParseSparkIdError, SparkId};
 
 const MAX_TIMESTAMP: u64 = 128_063_081_718_015;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const ALPHABET: &str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -207,14 +206,6 @@ fn test_encode_digit_boundaries() {
     }
 }
 
-#[test]
-fn test_encode_preserves_counter_head() {
-    let mut gen = IdGenerator::new();
-    gen.set_counter_head(&[33, 34, 35, 36, 37]); // a b c d e
-    gen.encode_timestamp_test(12345);
-    assert_eq!(gen.counter_head_indices(), &[33, 34, 35, 36, 37]);
-}
-
 // ---------------------------------------------------------------------------
 // Incremental timestamp encoding (delta ≤ 58 fast path)
 // ---------------------------------------------------------------------------
@@ -361,85 +352,22 @@ fn test_encode_timestamp_max() {
 }
 
 #[test]
-#[should_panic(expected = "Timestamp out of range")]
-fn test_encode_timestamp_above_max_panics() {
-    let mut gen = IdGenerator::new();
-    gen.encode_timestamp_test(MAX_TIMESTAMP + 1);
-}
-
-#[test]
-#[should_panic(expected = "Timestamp out of range")]
-fn test_counter_overflow_at_max_timestamp_panics() {
-    let mut gen = IdGenerator::new();
-    gen.set_timestamp_cache_ms(MAX_TIMESTAMP);
-    gen.encode_timestamp_test(MAX_TIMESTAMP);
-    gen.set_counter_head(&[57, 57, 57, 57, 57]); // zzzzz
-    gen.set_counter_tail(57); // z
-
-    gen.increment_carry_test();
-}
-
-// A panic past MAX_TIMESTAMP must leave the generator untouched, so the same
-// input panics again on retry (never a stale or regressed ID). The generator
-// stays reachable after a panic via catch_unwind, a `thread_local!`, or PyO3's
-// PanicException.
-
-/// Asserts that `next_id_at` panics with the out-of-range message for `MAX_TIMESTAMP + 1`.
-fn assert_next_id_at_panics_past_max(gen: &mut IdGenerator, timestamp_ms: u64) {
-    let payload =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gen.next_id_at(timestamp_ms)))
-            .expect_err("expected a panic");
-    let message = payload
-        .downcast_ref::<String>()
-        .expect("panic payload should be a formatted String");
-    let expected = format!("Timestamp out of range: {} ", MAX_TIMESTAMP + 1);
-    assert!(message.starts_with(&expected), "unexpected panic message: {message}");
-}
-
-#[test]
-fn test_small_jump_past_max_panics_on_every_retry() {
-    let near_max = MAX_TIMESTAMP - 3;
-    let mut gen = IdGenerator::new();
-    let before = gen.next_id_at(near_max);
-    for _ in 0..3 {
-        assert_next_id_at_panics_past_max(&mut gen, MAX_TIMESTAMP + 1);
-    }
-    assert_eq!(gen.timestamp_cache_ms(), near_max);
-    let after = gen.next_id_at(near_max);
-    assert_eq!(after.timestamp_ms(), near_max);
-    assert!(after.as_str() > before.as_str());
-    // Force a counter-head carry, which rebuilds the prefix from the cached
-    // packed timestamp, to catch a partially-carried packed value.
-    gen.set_counter_head(&[0, 0, 0, 0, 0]);
-    gen.set_counter_tail(57);
-    assert_eq!(gen.next_id_at(near_max).timestamp_ms(), near_max);
-}
-
-#[test]
 fn test_large_jump_past_max_panics_on_every_retry() {
+    // A rejected timestamp must leave the generator untouched: it panics
+    // again on every retry and the next valid call proceeds normally.
     let mut gen = IdGenerator::new();
     let before = gen.next_id_at(1_000);
     for _ in 0..3 {
-        assert_next_id_at_panics_past_max(&mut gen, MAX_TIMESTAMP + 1);
+        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            gen.next_id_at(MAX_TIMESTAMP + 1)
+        }))
+        .expect_err("expected a panic");
+        let message = payload.downcast_ref::<String>().expect("String panic payload");
+        assert!(message.starts_with("Timestamp out of range"), "unexpected panic: {message}");
     }
-    assert_eq!(gen.timestamp_cache_ms(), 1_000);
     let after = gen.next_id_at(2_000);
     assert_eq!(after.timestamp_ms(), 2_000);
     assert!(after.as_str() > before.as_str());
-}
-
-#[test]
-fn test_counter_overflow_at_max_timestamp_panics_on_every_retry() {
-    let mut gen = IdGenerator::new();
-    gen.next_id_at(MAX_TIMESTAMP);
-    gen.set_counter_head(&[57, 57, 57, 57, 57]);
-    gen.set_counter_tail(57);
-    for _ in 0..3 {
-        assert_next_id_at_panics_past_max(&mut gen, MAX_TIMESTAMP);
-    }
-    assert_eq!(gen.timestamp_cache_ms(), MAX_TIMESTAMP);
-    assert_eq!(gen.counter_head_indices(), &[57, 57, 57, 57, 57]);
-    assert_eq!(gen.counter_tail(), 57);
 }
 
 // ---------------------------------------------------------------------------
@@ -459,15 +387,10 @@ fn test_burst_strictly_increasing() {
 
 #[test]
 fn test_counter_increments_within_same_ms() {
-    static FIXED_TS: AtomicU64 = AtomicU64::new(0);
-    fn fixed_time() -> u64 { FIXED_TS.load(Ordering::SeqCst) }
-
     let mut gen = IdGenerator::new();
-    // Pin time to a fixed millisecond to guarantee all IDs share the same timestamp.
-    FIXED_TS.store(current_time_ms() + 100_000, Ordering::SeqCst);
-    gen.set_time_function(fixed_time);
-
-    let ids: Vec<SparkId> = (0..500).map(|_| gen.next_id()).collect();
+    // Pin the timestamp so all IDs share the same millisecond.
+    let timestamp = current_time_ms();
+    let ids: Vec<SparkId> = (0..500).map(|_| gen.next_id_at(timestamp)).collect();
     let ts0 = ids[0].as_str()[..8].to_string();
     assert!(ids.iter().all(|id| id.as_str()[..8] == ts0), "all IDs should share timestamp");
     for i in 1..ids.len() {
@@ -500,76 +423,6 @@ fn test_counter_randomly_seeded_each_ms() {
 // ---------------------------------------------------------------------------
 // Counter carry
 // ---------------------------------------------------------------------------
-
-#[test]
-fn test_single_carry() {
-    let mut gen = IdGenerator::new();
-    gen.set_counter_head(&[9, 9, 9, 9, 9]); // AAAAA
-    gen.set_counter_tail(57); // z
-
-    gen.increment_carry_test();
-
-    assert_eq!(gen.counter_tail(), 0); // '1' = index 0
-    assert_eq!(gen.counter_head_indices(), &[9, 9, 9, 9, 10]); // AAAAB
-}
-
-#[test]
-fn test_cascading_carry() {
-    let mut gen = IdGenerator::new();
-    gen.set_counter_head(&[9, 9, 57, 57, 57]); // AAzzz
-    gen.set_counter_tail(57); // z
-
-    gen.increment_carry_test();
-
-    assert_eq!(gen.counter_tail(), 0); // '1' = index 0
-    assert_eq!(gen.counter_head_indices(), &[9, 10, 0, 0, 0]); // AB111
-}
-
-#[test]
-fn test_full_overflow_bumps_timestamp() {
-    let mut gen = IdGenerator::new();
-    let ts = current_time_ms();
-    gen.set_timestamp_cache_ms(ts);
-    gen.encode_timestamp_test(ts);
-    gen.set_counter_head(&[57, 57, 57, 57, 57]); // zzzzz
-    gen.set_counter_tail(57); // z
-
-    gen.increment_carry_test();
-
-    assert_eq!(gen.timestamp_cache_ms(), ts + 1);
-}
-
-#[test]
-fn test_full_overflow_produces_valid_id() {
-    let valid = valid_chars();
-    let mut gen = IdGenerator::new();
-    let ts = current_time_ms();
-    gen.set_timestamp_cache_ms(ts);
-    gen.encode_timestamp_test(ts);
-    gen.seed_counter_test();
-
-    // Force counter to max
-    gen.set_counter_head(&[57, 57, 57, 57, 57]); // zzzzz
-    gen.set_counter_tail(57); // z
-
-    gen.increment_carry_test();
-
-    let id = gen.next_id();
-    assert_eq!(id.as_str().len(), 21);
-    for ch in id.as_str().chars() {
-        assert!(valid.contains(&ch));
-    }
-}
-
-#[test]
-fn test_carry_maintains_monotonicity() {
-    let mut gen = IdGenerator::new();
-    gen.set_counter_tail(56); // y = index 56, one before z
-    let ids: Vec<SparkId> = (0..5).map(|_| gen.next_id()).collect();
-    for i in 1..ids.len() {
-        assert!(ids[i] > ids[i - 1]);
-    }
-}
 
 #[test]
 fn test_carry_observable_in_burst() {
@@ -643,24 +496,14 @@ fn test_interleaved_generation_stays_sorted() {
 // Clock regression (backward clock)
 // ---------------------------------------------------------------------------
 
-static MOCK_TS: AtomicU64 = AtomicU64::new(0);
-
-fn mock_time() -> u64 {
-    MOCK_TS.load(Ordering::SeqCst)
-}
-
 #[test]
 fn test_monotonic_despite_backward_clock() {
     let mut gen = IdGenerator::new();
-    let real_ts = current_time_ms();
-
-    MOCK_TS.store(real_ts, Ordering::SeqCst);
-    gen.set_time_function(mock_time);
-    let id1 = gen.next_id();
+    let real_timestamp = current_time_ms();
+    let id1 = gen.next_id_at(real_timestamp);
 
     // Clock goes backward by 100ms
-    MOCK_TS.store(real_ts - 100, Ordering::SeqCst);
-    let id2 = gen.next_id();
+    let id2 = gen.next_id_at(real_timestamp - 100);
 
     assert!(
         id2 > id1,
@@ -672,19 +515,14 @@ fn test_monotonic_despite_backward_clock() {
 #[test]
 fn test_clock_catches_up_after_regression() {
     let mut gen = IdGenerator::new();
-    let real_ts = current_time_ms() + 10000; // offset to avoid collision with other test
-
-    MOCK_TS.store(real_ts, Ordering::SeqCst);
-    gen.set_time_function(mock_time);
-    let id1 = gen.next_id();
+    let real_timestamp = current_time_ms();
+    let id1 = gen.next_id_at(real_timestamp);
 
     // Clock goes backward
-    MOCK_TS.store(real_ts - 50, Ordering::SeqCst);
-    let id2 = gen.next_id();
+    let id2 = gen.next_id_at(real_timestamp - 50);
 
     // Clock catches up past original
-    MOCK_TS.store(real_ts + 50, Ordering::SeqCst);
-    let id3 = gen.next_id();
+    let id3 = gen.next_id_at(real_timestamp + 50);
 
     assert!(id1 < id2);
     assert!(id2 < id3);
@@ -759,57 +597,6 @@ fn test_no_modulo_bias() {
     assert!(
         ratio < 1.05,
         "max/min ratio {ratio:.4} suggests bias"
-    );
-}
-
-#[test]
-fn test_random_chunk_split_is_bijective() {
-    // Several candidates are carved out of each group of 3 RNG bytes, so
-    // per-character uniformity alone would not catch two candidates sharing
-    // bits. Exhaustively check that the 4 fields reassemble every 24-bit
-    // input exactly: disjoint fields covering all bits means each candidate
-    // is uniform over 0-63 and independent of its siblings.
-    const BITS_PER_CANDIDATE: u32 = 6;
-    const CANDIDATES_PER_CHUNK: u32 = 4;
-    const CANDIDATE_LIMIT: u8 = 1 << BITS_PER_CANDIDATE;
-    const WORD_COUNT: u32 = 1 << (BITS_PER_CANDIDATE * CANDIDATES_PER_CHUNK);
-    for word in 0..WORD_COUNT {
-        let [_, high, middle, low] = word.to_be_bytes();
-        let candidates = IdGenerator::split_random_chunk_test([high, middle, low]);
-        let reassembled = candidates
-            .iter()
-            .fold(0u32, |accumulator, &candidate| {
-                assert!(
-                    candidate < CANDIDATE_LIMIT,
-                    "candidate {candidate} exceeds {BITS_PER_CANDIDATE} bits"
-                );
-                (accumulator << BITS_PER_CANDIDATE) | candidate as u32
-            });
-        assert_eq!(reassembled, word, "split of {word:#08x} lost or duplicated bits");
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Rejection sampling internals
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_refill_produces_valid_chars() {
-    let mut gen = IdGenerator::new();
-    gen.refill_random_test();
-    for &index in gen.random_buffer_valid() {
-        assert!(index < 58, "invalid index in random buf: {index}");
-    }
-}
-
-#[test]
-fn test_expected_yield() {
-    let mut gen = IdGenerator::new();
-    gen.refill_random_test();
-    let ratio = gen.random_count() as f64 / 16384.0;
-    assert!(
-        (0.80..0.98).contains(&ratio),
-        "unexpected yield ratio: {ratio}"
     );
 }
 

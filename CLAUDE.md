@@ -17,6 +17,7 @@ python/      # Python package (PyPI: sparkid) — PyO3 native extension
 rust/        # Rust crate (crates.io: sparkid)
   src/lib.rs             # Crate root, re-exports public API
   src/generator.rs       # Core implementation (no_std + alloc)
+  src/generator/tests.rs # Unit tests that need private generator state
   tests/test_sparkid.rs  # Integration tests
   tests/no_std_check/    # Compile-time no_std verification crate
   benches/benchmark.rs   # Criterion benchmarks

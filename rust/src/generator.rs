@@ -685,9 +685,6 @@ pub struct IdGenerator {
     raw_buffer: Box<[u8]>,
     // Userspace CSPRNG (ChaCha12, seeded from OS entropy)
     rng: StdRng,
-    // Injectable time source for testing
-    #[cfg(any(test, feature = "test-internals"))]
-    time_function: Option<fn() -> u64>,
 }
 
 impl IdGenerator {
@@ -705,8 +702,6 @@ impl IdGenerator {
             random_position: 0,
             raw_buffer: vec![0u8; 0].into_boxed_slice(),
             rng: StdRng::from_os_rng(),
-            #[cfg(any(test, feature = "test-internals"))]
-            time_function: None,
         }
     }
 
@@ -803,10 +798,6 @@ impl IdGenerator {
 
     #[cfg(feature = "std")]
     fn current_time_ms(&self) -> u64 {
-        #[cfg(any(test, feature = "test-internals"))]
-        if let Some(f) = self.time_function {
-            return f();
-        }
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock before Unix epoch")
@@ -958,89 +949,6 @@ impl IdGenerator {
     }
 }
 
-// Test-only methods — exposed behind `test-internals` feature for integration tests.
-#[cfg(any(test, feature = "test-internals"))]
-impl IdGenerator {
-    /// Set an injectable time source (returns milliseconds since epoch).
-    pub fn set_time_function(&mut self, f: fn() -> u64) {
-        self.time_function = Some(f);
-    }
-
-    /// Clear the injectable time source, reverting to `SystemTime`.
-    pub fn clear_time_function(&mut self) {
-        self.time_function = None;
-    }
-
-    /// Read the counter head indices (5 values, each 0-57).
-    pub fn counter_head_indices(&self) -> &[u8; COUNTER_HEAD_CHAR_COUNT] {
-        &self.counter_head
-    }
-
-    /// Read the counter tail index value.
-    pub fn counter_tail(&self) -> u8 {
-        self.counter_tail
-    }
-
-    /// Encode a timestamp into the prefix (test access).
-    pub fn encode_timestamp_test(&mut self, timestamp: u64) {
-        self.encode_timestamp(timestamp);
-    }
-
-    /// Seed the counter from the random buffer (test access).
-    pub fn seed_counter_test(&mut self) {
-        self.seed_counter();
-    }
-
-    /// Set the counter head indices directly (values 0-57).
-    pub fn set_counter_head(&mut self, indices: &[u8; 5]) {
-        self.counter_head.copy_from_slice(indices);
-    }
-
-    /// Set the counter tail index directly (value 0-57).
-    pub fn set_counter_tail(&mut self, index: u8) {
-        self.counter_tail = index;
-    }
-
-    /// Set the cached timestamp.
-    pub fn set_timestamp_cache_ms(&mut self, timestamp: u64) {
-        self.timestamp_cache_ms = timestamp;
-    }
-
-    /// Read the cached timestamp.
-    pub fn timestamp_cache_ms(&self) -> u64 {
-        self.timestamp_cache_ms
-    }
-
-    /// Trigger carry propagation (test access).
-    pub fn increment_carry_test(&mut self) {
-        self.increment_carry();
-    }
-
-    /// Split 3 random bytes into 4 6-bit candidates exactly as
-    /// `refill_random` does (test access).
-    pub fn split_random_chunk_test(
-        chunk: [u8; RAW_BYTES_PER_CHUNK],
-    ) -> [u8; CANDIDATES_PER_CHUNK] {
-        let word = random_chunk_word(&chunk);
-        core::array::from_fn(|index| random_candidate(word, index))
-    }
-
-    /// Refill the random buffer (test access).
-    pub fn refill_random_test(&mut self) {
-        self.refill_random();
-    }
-
-    /// Read the valid portion of the random buffer.
-    pub fn random_buffer_valid(&self) -> &[u8] {
-        &self.random_buffer[..self.random_count]
-    }
-
-    /// Read the count of valid random indices.
-    pub fn random_count(&self) -> usize {
-        self.random_count
-    }
-}
-
 impl Default for IdGenerator {
     fn default() -> Self {
         Self::new()
@@ -1055,3 +963,6 @@ impl Iterator for IdGenerator {
         Some(self.next_id())
     }
 }
+
+#[cfg(all(test, feature = "std"))]
+mod tests;
