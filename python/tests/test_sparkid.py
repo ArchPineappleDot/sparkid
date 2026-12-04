@@ -6,6 +6,7 @@ import sys
 import sysconfig
 import threading
 import time
+import traceback
 from collections import Counter
 
 import pytest
@@ -635,22 +636,36 @@ class TestForkSafety:
 
     def test_fork_produces_no_duplicates(self):
         """After os.fork(), parent and child should produce distinct IDs."""
+        ids_per_process = 50
+        # Pin one timestamp for both processes: on the wall clock they can land
+        # in different milliseconds, which hides an un-reset generator.
+        timestamp_ms = int(time.time() * 1000)
         gen = IdGenerator()
         for _ in range(10):
-            gen()
+            gen.generate_at(timestamp_ms)
 
         r, w = os.pipe()
 
         pid = os.fork()
         if pid == 0:
-            os.close(r)
-            child_ids = [gen() for _ in range(50)]
-            os.write(w, "\n".join(child_ids).encode())
-            os.close(w)
-            os._exit(0)
+            # Never let an exception escape the child: it would fall back into
+            # the child's copy of pytest and keep running the suite there.
+            exit_code = 1
+            try:
+                os.close(r)
+                child_ids = [
+                    gen.generate_at(timestamp_ms) for _ in range(ids_per_process)
+                ]
+                os.write(w, "\n".join(child_ids).encode())
+                os.close(w)
+                exit_code = 0
+            except BaseException:
+                traceback.print_exc()
+            finally:
+                os._exit(exit_code)
         else:
             os.close(w)
-            parent_ids = [gen() for _ in range(50)]
+            parent_ids = [gen.generate_at(timestamp_ms) for _ in range(ids_per_process)]
 
             data = b""
             while True:
@@ -659,9 +674,11 @@ class TestForkSafety:
                     break
                 data += chunk
             os.close(r)
-            os.waitpid(pid, 0)
+            _, status = os.waitpid(pid, 0)
 
+            assert os.waitstatus_to_exitcode(status) == 0, "Child process failed"
             child_ids = data.decode().split("\n")
+            assert len(child_ids) == ids_per_process
             collisions = set(parent_ids) & set(child_ids)
             assert not collisions, f"Fork produced {len(collisions)} duplicate IDs"
 
