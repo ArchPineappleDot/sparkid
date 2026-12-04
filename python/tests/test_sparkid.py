@@ -209,12 +209,33 @@ class TestTimestampValidation:
             function(timestamp_ms)
         assert unraisable == []
 
-    def test_index_beyond_int64_raises_valueerror(self):
+    @pytest.mark.parametrize("generate", ["instance", "module"])
+    @pytest.mark.parametrize("timestamp_ms", [1.5, "5", None])
+    def test_non_int_raises_typeerror(self, generate, timestamp_ms):
+        if generate == "instance":
+            function = IdGenerator().generate_at
+        else:
+            function = generate_id_at
+        with pytest.raises(TypeError, match="argument 'timestamp_ms'"):
+            function(timestamp_ms)
+
+    def test_bool_is_accepted(self):
+        """bool is an int subclass, so it converts like 0 and 1. (A fresh
+        generator, since the shared one may already be past timestamp 1.)"""
+        assert extract_timestamp_ms(IdGenerator().generate_at(True)) == 1
+        assert extract_timestamp_ms(IdGenerator().generate_at(False)) == 0
+        generate_id_at(True)
+
+    def test_index_beyond_int64_raises_overflowerror(self):
+        """Known limit: for a non-int, an OverflowError can't be told apart
+        from one raised by its own __index__, so it is left as is rather than
+        paying for a type check on every call."""
+
         class HugeIndex:
             def __index__(self) -> int:
                 return 2**80
 
-        with pytest.raises(ValueError, match="Timestamp out of range"):
+        with pytest.raises(OverflowError):
             generate_id_at(HugeIndex())  # type: ignore[arg-type]
 
     def test_index_error_propagates_unchanged(self):

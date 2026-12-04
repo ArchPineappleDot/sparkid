@@ -78,40 +78,65 @@ fn to_value_error(error: ParseSparkIdError) -> PyErr {
 
 /// A validated `timestamp_ms` argument: an int in `0..=MAX_TIMESTAMP`.
 ///
-/// Validating during argument extraction lets every out-of-range int raise the
-/// same `ValueError`, including ints beyond `i64` (where a plain `i64`
-/// parameter would raise `OverflowError` before any range check ran). The
+/// Validating during argument extraction lets out-of-range ints raise the same
+/// `ValueError` whatever their size (a plain `i64` parameter would raise
+/// `OverflowError` for ints beyond `i64` before any range check ran). The
 /// range check matters because `next_id_at` panics past `MAX_TIMESTAMP`.
 struct TimestampMs(u64);
 
 impl<'py> FromPyObject<'py> for TimestampMs {
+    #[inline]
     fn extract_bound(object: &Bound<'py, PyAny>) -> PyResult<Self> {
-        // Resolve `__index__` here, once, so any error it raises propagates
-        // unchanged. After this, an `OverflowError` can only mean "too big
-        // for i64". Ints skip this, as in PyO3's own `i64` extraction.
-        let index;
-        let integer = if object.is_instance_of::<PyInt>() {
-            object
-        } else {
-            // SAFETY: `object` is a valid object pointer; a NULL result
-            // (with the error set) becomes `Err` before any use.
-            index = unsafe {
-                Bound::from_owned_ptr_or_err(object.py(), ffi::PyNumber_Index(object.as_ptr()))?
-            };
-            &index
-        };
-        match integer.extract::<i64>() {
-            Ok(timestamp_ms) if (0..=MAX_TIMESTAMP as i64).contains(&timestamp_ms) => {
-                Ok(TimestampMs(timestamp_ms as u64))
-            }
-            Ok(timestamp_ms) => Err(out_of_range_error(timestamp_ms)),
+        // Convert first, with no type check: this is the hot path, and any
+        // check before the conversion measurably slowed both `*_at`
+        // functions. A failed conversion returns -1, which fails the range
+        // check, so errors are sorted out afterwards, on the cold path.
+        // SAFETY: `object` is a valid object pointer.
+        let timestamp_ms = unsafe { convert_to_i64(object.as_ptr()) };
+        if (0..=MAX_TIMESTAMP as i64).contains(&timestamp_ms) {
+            return Ok(TimestampMs(timestamp_ms as u64));
+        }
+        Err(timestamp_error(object, timestamp_ms))
+    }
+}
+
+/// Convert an int, or an object with `__index__`, to `i64`. On failure,
+/// returns -1 with a Python error set.
+///
+/// Relies on Python 3.10+ (`requires-python`): before 3.10 these functions
+/// also accepted floats through `__int__`, truncating them silently. The
+/// platform split matches PyO3's own `i64` extraction: `PyLong_AsLong` where
+/// C `long` is 64-bit, otherwise `PyLong_AsLongLong`. (On CPython 3.14,
+/// `PyLong_AsLongLong` also measured slower here.)
+#[cfg(all(target_pointer_width = "64", not(target_os = "windows")))]
+#[inline(always)]
+unsafe fn convert_to_i64(object: *mut ffi::PyObject) -> i64 {
+    ffi::PyLong_AsLong(object)
+}
+
+#[cfg(any(target_pointer_width = "32", target_os = "windows"))]
+#[inline(always)]
+unsafe fn convert_to_i64(object: *mut ffi::PyObject) -> i64 {
+    ffi::PyLong_AsLongLong(object)
+}
+
+/// Build the error for a `convert_to_i64` result outside `0..=MAX_TIMESTAMP`.
+#[cold]
+fn timestamp_error(object: &Bound<'_, PyAny>, timestamp_ms: i64) -> PyErr {
+    let py = object.py();
+    match PyErr::take(py) {
+        None => out_of_range_error(timestamp_ms),
+        // For an int, `OverflowError` can only mean "beyond i64". For any
+        // other object it may come from the object's own `__index__`, and
+        // there is no telling the two apart, so it propagates unchanged.
+        Some(error)
+            if error.is_instance_of::<PyOverflowError>(py) && object.is_instance_of::<PyInt>() =>
+        {
             // Not formatting the value: CPython refuses to convert ints with
             // too many digits to decimal.
-            Err(error) if error.is_instance_of::<PyOverflowError>(object.py()) => {
-                Err(out_of_range_error("beyond 64-bit range"))
-            }
-            Err(error) => Err(error),
+            out_of_range_error("beyond 64-bit range")
         }
+        Some(error) => error,
     }
 }
 
