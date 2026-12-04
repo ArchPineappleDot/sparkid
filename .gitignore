@@ -8,11 +8,9 @@ dist/
 __pycache__/
 *.py[cod]
 *.egg-info/
-dist/
 build/
 *.egg
 *.so
-*.pyd
 .venv/
 venv/
 .pytest_cache/

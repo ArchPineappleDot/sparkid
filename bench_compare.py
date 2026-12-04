@@ -238,8 +238,6 @@ def _hw_info() -> str:
                     break
     except Exception:
         try:
-            import subprocess
-
             out = subprocess.check_output(
                 ["sysctl", "-n", "hw.memsize"], text=True
             ).strip()
