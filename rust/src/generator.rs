@@ -262,6 +262,8 @@ impl SparkId {
     /// Thread-safe via thread-local storage. IDs are strictly monotonically
     /// increasing within each thread; across threads they are unique but unordered.
     ///
+    /// Not fork-safe on its own: see [`SparkId::reset_thread_local`].
+    ///
     /// # Examples
     ///
     /// ```
@@ -274,6 +276,37 @@ impl SparkId {
     #[inline]
     pub fn new() -> Self {
         LOCAL_GEN.with(|generator| generator.borrow_mut().next_id())
+    }
+
+    /// Replace the calling thread's [`SparkId::new`] generator with a fresh
+    /// one, reseeded from OS entropy.
+    ///
+    /// # Fork safety
+    ///
+    /// A child process created by `fork()` inherits a copy of every generator,
+    /// including its random number generator, so it can generate the same IDs
+    /// as its parent. Call this in the child right after forking, before it
+    /// generates any IDs. Only the forking thread exists in the child, so
+    /// resetting its generator is enough. Reset generators you own by
+    /// replacing them: `generator = IdGenerator::new()`. A child that only
+    /// calls `exec` needs no reset.
+    ///
+    /// IDs generated after a reset are not guaranteed to sort after IDs this
+    /// thread generated before it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sparkid::SparkId;
+    ///
+    /// // In the child process, after fork():
+    /// SparkId::reset_thread_local();
+    /// let id = SparkId::new();
+    /// ```
+    #[cfg(feature = "std")]
+    #[inline]
+    pub fn reset_thread_local() {
+        LOCAL_GEN.set(IdGenerator::new());
     }
 
     /// Returns the inner `u128` binary representation.
@@ -659,6 +692,9 @@ mod serde_support {
 /// Internally, the generator maintains an index buffer where each element is a
 /// Base58 index (0-57) rather than an ASCII byte. The final `SparkId` is
 /// produced by packing these indices into a `u128`.
+///
+/// Not fork-safe on its own: after `fork()`, replace each generator the child
+/// will use with `IdGenerator::new()`. See [`SparkId::reset_thread_local`].
 ///
 /// # Examples
 ///

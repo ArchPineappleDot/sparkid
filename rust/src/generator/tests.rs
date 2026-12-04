@@ -268,3 +268,18 @@ fn test_random_batch_ramps_up() {
         assert_eq!(generator.random_batch_size, RANDOM_BATCH_SIZE);
     }
 }
+
+// Far beyond the wall clock but well inside the encodable range.
+const FAR_FUTURE_TIMESTAMP_MS: u64 = MAX_TIMESTAMP / 2;
+
+/// Deterministic check that the reset discards the old state: a generator
+/// pushed into the far future keeps issuing far-future IDs (clock regression
+/// only bumps the counter), while a fresh one follows the clock.
+#[test]
+fn test_reset_thread_local_replaces_generator_state() {
+    LOCAL_GEN.with(|generator| generator.borrow_mut().next_id_at(FAR_FUTURE_TIMESTAMP_MS));
+    assert_eq!(SparkId::new().timestamp_ms(), FAR_FUTURE_TIMESTAMP_MS);
+
+    SparkId::reset_thread_local();
+    assert!(SparkId::new().timestamp_ms() < FAR_FUTURE_TIMESTAMP_MS);
+}

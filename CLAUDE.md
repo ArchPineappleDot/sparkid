@@ -76,8 +76,9 @@ Base58 alphabet: `123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`
 4. **Thread safety (Python)**: `generate_id()` uses a Rust `thread_local!` (`LOCAL_GEN` in `python/rust/lib.rs`) for per-OS-thread generators; `IdGenerator` instances are NOT thread-safe
 5. **Thread safety (Rust)**: `SparkId::new()` uses `thread_local!` for per-thread generators; `IdGenerator` instances require `&mut self` (enforced by borrow checker)
 6. **Fork safety (Python)**: `os.register_at_fork` resets all live generators in child processes
-7. **Zero runtime dependencies**: JS and Python must remain dependency-free; Rust uses only `rand` (userspace CSPRNG)
-8. **no_std (Rust)**: Crate is `#![no_std]` + `alloc`. `std` feature (default) adds `SparkId::new()`, `next_id()`, `Iterator`. Without `std`, use `next_id_at(timestamp_ms)` instead.
+7. **Fork safety (Rust)**: opt-in, not automatic. After fork, the child must call `SparkId::reset_thread_local()` and replace owned `IdGenerator`s (documented in `rust/README.md`). There is deliberately no hidden fork hook (`pthread_atfork`) and no per-call PID check (a system call on the hot path)
+8. **Zero runtime dependencies**: JS and Python must remain dependency-free; Rust uses only `rand` (userspace CSPRNG)
+9. **no_std (Rust)**: Crate is `#![no_std]` + `alloc`. `std` feature (default) adds `SparkId::new()`, `next_id()`, `Iterator`. Without `std`, use `next_id_at(timestamp_ms)` instead.
 
 ## Engineering guidelines
 

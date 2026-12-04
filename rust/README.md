@@ -39,6 +39,7 @@ let owned: String = id.into(); // Into<String> when needed
 | **Collision resistance** | ~58^13 (~8.4 x 10^22) combinations per millisecond |
 | **Randomness** | Cryptographically secure (`rand` / ChaCha12, seeded from OS) |
 | **Thread-safe** | Yes (via `thread_local!`) |
+| **Fork-safe** | Opt-in: call `SparkId::reset_thread_local()` in the child ([details and caveats](#fork-safety)) |
 
 ## How it works
 
@@ -161,6 +162,22 @@ fn generate_id_monotonic() -> sparkid::SparkId {
         .next_id()
 }
 ```
+
+## Fork safety
+
+A child process created by `fork()` gets a copy of every generator, including its random number generator, so it **can generate the same IDs as its parent**. This matters for pre-fork servers and anything else that calls `fork()` (for example via `nix::unistd::fork` or `libc::fork`) after generating an ID.
+
+In the child, right after forking and before generating any IDs:
+
+```rust
+// Reseed the thread-local generator behind SparkId::new()
+sparkid::SparkId::reset_thread_local();
+
+// Replace any IdGenerator the child will keep using
+let mut generator = sparkid::IdGenerator::new();
+```
+
+The crate doesn't do this automatically, by design: it registers no hidden fork hook, and checking the process ID on every call would add a system call to every ID. If the parent is multi-threaded, POSIX only guarantees async-signal-safe calls in the child until `exec`, and generating IDs allocates, so fork from a single-threaded parent where you can (as pre-fork servers usually do).
 
 ## Advanced usage
 
