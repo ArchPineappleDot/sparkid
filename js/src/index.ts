@@ -75,11 +75,15 @@ let randomCharPosition = 0;
 const prefixCharCodes = new Uint8Array(PREFIX_CHAR_COUNT);
 let counterTailCharCode = FIRST_CHAR_CODE;
 
+function timestampOutOfRange(timestamp: number): RangeError {
+  return new RangeError(
+    `Timestamp out of range: ${timestamp} (valid range: 0 to ${MAX_TIMESTAMP})`,
+  );
+}
+
 function encodeTimestamp(timestamp: number): void {
   if (timestamp < 0 || timestamp > MAX_TIMESTAMP) {
-    throw new RangeError(
-      `Timestamp out of range: ${timestamp} (valid range: 0 to ${MAX_TIMESTAMP})`,
-    );
+    throw timestampOutOfRange(timestamp);
   }
   timestampCacheMs = timestamp;
   // Timestamps exceed 2^31, so they are doubles, and `%` on doubles compiles
@@ -118,9 +122,7 @@ function incrementEncodedTimestamp(delta: number): void {
     }
   }
   if (carryPosition < 0) {
-    throw new RangeError(
-      `Timestamp out of range: ${timestampCacheMs + delta} (valid range: 0 to ${MAX_TIMESTAMP})`,
-    );
+    throw timestampOutOfRange(timestampCacheMs + delta);
   }
   // Successor, wrapped zeros, remainder.
   prefixCharCodes[carryPosition] =
@@ -304,8 +306,8 @@ export function generateId(): string {
  * of `Date.now()`. This enables deterministic testing without mocking internals and
  * server-side use when a request timestamp is already available.
  *
- * **Clock regression / backward timestamps:** If the supplied timestamp is earlier
- * than the last-seen timestamp (from either `generateId` or a prior `generateIdAt`
+ * **Clock regression / backward timestamps:** If the supplied timestamp is non-negative
+ * but earlier than the last-seen timestamp (from either `generateId` or a prior `generateIdAt`
  * call), the generator preserves monotonicity by incrementing the counter instead of
  * encoding the earlier timestamp. This is the same clock-regression behavior as
  * `generateId`.
@@ -335,6 +337,12 @@ export function generateIdAt(timestamp: Date): string {
     throw new RangeError(
       "generateIdAt: invalid Date (getTime() returned NaN)",
     );
+  }
+  // Reject negatives up front: _generateIdAt only range-checks when the
+  // timestamp moves forward, so after any prior ID a negative would otherwise
+  // be treated as clock regression instead of throwing.
+  if (ms < 0) {
+    throw timestampOutOfRange(ms);
   }
   return _generateIdAt(ms);
 }

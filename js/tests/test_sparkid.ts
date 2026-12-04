@@ -738,13 +738,14 @@ describe("generateIdAt", () => {
     );
   });
 
-  it("treats negative timestamp as clock regression", () => {
-    // A negative timestamp is in the past relative to any prior call,
-    // so the generator treats it as clock regression and increments the counter.
-    const before = generateIdAt(new Date(1_000_000));
-    const result = generateIdAt(new Date(-1));
-    assert.strictEqual(result.length, 21);
-    assert.ok(result > before, "monotonicity preserved despite negative timestamp");
+  it("throws RangeError for negative timestamp regardless of prior calls", () => {
+    // A negative timestamp is behind any prior call, so without an explicit
+    // check it would be treated as clock regression and silently emit an ID.
+    generateIdAt(new Date(1_000_000));
+    assert.throws(() => generateIdAt(new Date(-1)), {
+      name: "RangeError",
+      message: `Timestamp out of range: -1 (valid range: 0 to ${MAX_TIMESTAMP})`,
+    });
   });
 
   it("interaction: generateIdAt then generateId maintains monotonicity", () => {
