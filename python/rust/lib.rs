@@ -1,9 +1,10 @@
 use std::cell::UnsafeCell;
 use std::str::FromStr;
 
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyOverflowError, PyValueError};
+use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyString};
+use pyo3::types::{PyBytes, PyInt, PyString};
 
 use sparkid::{IdGenerator, ParseSparkIdError, SparkId, MAX_TIMESTAMP};
 
@@ -21,7 +22,6 @@ const BINARY_LENGTH: usize = 16;
 #[cfg(not(PyPy))]
 #[inline(always)]
 fn sparkid_to_pystring<'py>(py: Python<'py>, id: SparkId) -> PyResult<Bound<'py, PyString>> {
-    use pyo3::ffi;
     // Length of a SparkId string, in characters (and bytes: the alphabet is ASCII).
     const ID_LENGTH: usize = 21;
     // Highest code point in the string; 127 makes CPython allocate compact ASCII.
@@ -76,16 +76,51 @@ fn to_value_error(error: ParseSparkIdError) -> PyErr {
     PyValueError::new_err(error.to_string())
 }
 
-/// Check the range before calling `next_id_at`, which panics past `MAX_TIMESTAMP`.
-#[inline]
-fn validate_timestamp(timestamp_ms: i64) -> PyResult<u64> {
-    if timestamp_ms < 0 || timestamp_ms as u64 > MAX_TIMESTAMP {
-        return Err(PyValueError::new_err(format!(
-            "Timestamp out of range: {} (valid range: 0 to {})",
-            timestamp_ms, MAX_TIMESTAMP
-        )));
+/// A validated `timestamp_ms` argument: an int in `0..=MAX_TIMESTAMP`.
+///
+/// Validating during argument extraction lets every out-of-range int raise the
+/// same `ValueError`, including ints beyond `i64` (where a plain `i64`
+/// parameter would raise `OverflowError` before any range check ran). The
+/// range check matters because `next_id_at` panics past `MAX_TIMESTAMP`.
+struct TimestampMs(u64);
+
+impl<'py> FromPyObject<'py> for TimestampMs {
+    fn extract_bound(object: &Bound<'py, PyAny>) -> PyResult<Self> {
+        // Resolve `__index__` here, once, so any error it raises propagates
+        // unchanged. After this, an `OverflowError` can only mean "too big
+        // for i64". Ints skip this, as in PyO3's own `i64` extraction.
+        let index;
+        let integer = if object.is_instance_of::<PyInt>() {
+            object
+        } else {
+            // SAFETY: `object` is a valid object pointer; a NULL result
+            // (with the error set) becomes `Err` before any use.
+            index = unsafe {
+                Bound::from_owned_ptr_or_err(object.py(), ffi::PyNumber_Index(object.as_ptr()))?
+            };
+            &index
+        };
+        match integer.extract::<i64>() {
+            Ok(timestamp_ms) if (0..=MAX_TIMESTAMP as i64).contains(&timestamp_ms) => {
+                Ok(TimestampMs(timestamp_ms as u64))
+            }
+            Ok(timestamp_ms) => Err(out_of_range_error(timestamp_ms)),
+            // Not formatting the value: CPython refuses to convert ints with
+            // too many digits to decimal.
+            Err(error) if error.is_instance_of::<PyOverflowError>(object.py()) => {
+                Err(out_of_range_error("beyond 64-bit range"))
+            }
+            Err(error) => Err(error),
+        }
     }
-    Ok(timestamp_ms as u64)
+}
+
+#[cold]
+fn out_of_range_error(timestamp_ms: impl std::fmt::Display) -> PyErr {
+    PyValueError::new_err(format!(
+        "Timestamp out of range: {} (valid range: 0 to {})",
+        timestamp_ms, MAX_TIMESTAMP
+    ))
 }
 
 #[pyclass(name = "IdGenerator", subclass)]
@@ -112,9 +147,11 @@ impl PyIdGenerator {
     // first, and extraction can run arbitrary Python (`__index__`) while the
     // borrow is held: a re-entrant call would get "Already borrowed", and a
     // fork from there would leave the child's `reset()` unable to borrow.
-    fn generate_at<'py>(slf: &Bound<'py, Self>, timestamp_ms: i64) -> PyResult<Bound<'py, PyString>> {
-        let timestamp = validate_timestamp(timestamp_ms)?;
-        let id = slf.try_borrow_mut()?.inner.next_id_at(timestamp);
+    fn generate_at<'py>(
+        slf: &Bound<'py, Self>,
+        timestamp_ms: TimestampMs,
+    ) -> PyResult<Bound<'py, PyString>> {
+        let id = slf.try_borrow_mut()?.inner.next_id_at(timestamp_ms.0);
         sparkid_to_pystring(slf.py(), id)
     }
 
@@ -130,9 +167,8 @@ fn generate_id(py: Python<'_>) -> PyResult<Bound<'_, PyString>> {
 }
 
 #[pyfunction]
-fn generate_id_at(py: Python<'_>, timestamp_ms: i64) -> PyResult<Bound<'_, PyString>> {
-    let timestamp = validate_timestamp(timestamp_ms)?;
-    let id = with_local_generator(|generator| generator.next_id_at(timestamp));
+fn generate_id_at(py: Python<'_>, timestamp_ms: TimestampMs) -> PyResult<Bound<'_, PyString>> {
+    let id = with_local_generator(|generator| generator.next_id_at(timestamp_ms.0));
     sparkid_to_pystring(py, id)
 }
 

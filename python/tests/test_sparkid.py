@@ -185,6 +185,49 @@ class TestTimestampValidation:
         with pytest.raises(ValueError, match="Timestamp out of range"):
             gen.generate_at(MAX_TIMESTAMP + 1)
 
+    @pytest.mark.parametrize("generate", ["instance", "module"])
+    @pytest.mark.parametrize(
+        "timestamp_ms",
+        [2**63, 2**64, -(2**63) - 1, -(2**70), 10**5000],
+        ids=["2**63", "2**64", "-(2**63)-1", "-(2**70)", "10**5000"],
+    )
+    def test_timestamp_beyond_int64_raises_valueerror(
+        self, generate, timestamp_ms, monkeypatch
+    ):
+        """Ints too big for a C int64 get the same ValueError as any other
+        out-of-range timestamp, not an OverflowError from the conversion.
+        10**5000 has more digits than CPython will format as decimal, so
+        building the message must not try to format the value (that failure
+        would surface through sys.unraisablehook)."""
+        unraisable: list[object] = []
+        monkeypatch.setattr(sys, "unraisablehook", unraisable.append)
+        if generate == "instance":
+            function = IdGenerator().generate_at
+        else:
+            function = generate_id_at
+        with pytest.raises(ValueError, match="Timestamp out of range"):
+            function(timestamp_ms)
+        assert unraisable == []
+
+    def test_index_beyond_int64_raises_valueerror(self):
+        class HugeIndex:
+            def __index__(self) -> int:
+                return 2**80
+
+        with pytest.raises(ValueError, match="Timestamp out of range"):
+            generate_id_at(HugeIndex())  # type: ignore[arg-type]
+
+    def test_index_error_propagates_unchanged(self):
+        """An OverflowError raised by __index__ itself is the caller's error,
+        not an out-of-range timestamp."""
+
+        class FailingIndex:
+            def __index__(self) -> int:
+                raise OverflowError("from __index__")
+
+        with pytest.raises(OverflowError, match="from __index__"):
+            generate_id_at(FailingIndex())  # type: ignore[arg-type]
+
 
 # ---------------------------------------------------------------------------
 # Counter monotonicity
