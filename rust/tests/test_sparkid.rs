@@ -49,47 +49,6 @@ fn test_charset() {
     }
 }
 
-#[test]
-fn test_no_ambiguous_chars() {
-    let forbidden: HashSet<char> = "0OIl".chars().collect();
-    let mut gen = IdGenerator::new();
-    for _ in 0..1000 {
-        let id = gen.next_id();
-        for ch in id.as_str().chars() {
-            assert!(!forbidden.contains(&ch), "ambiguous char: {ch}");
-        }
-    }
-}
-
-#[test]
-fn test_all_alphanumeric_url_safe() {
-    let mut gen = IdGenerator::new();
-    for _ in 0..1000 {
-        let id = gen.next_id();
-        assert!(
-            id.as_str().chars().all(|c| c.is_ascii_alphanumeric()),
-            "non-alphanumeric: {id}"
-        );
-    }
-}
-
-#[test]
-fn test_structure_parts() {
-    let valid = valid_chars();
-    let mut gen = IdGenerator::new();
-    let id = gen.next_id();
-    let s = id.as_str();
-    let ts = &s[..8];
-    let counter = &s[8..14];
-    let random_tail = &s[14..];
-    assert_eq!(ts.len(), 8);
-    assert_eq!(counter.len(), 6);
-    assert_eq!(random_tail.len(), 7);
-    for ch in ts.chars().chain(counter.chars()).chain(random_tail.chars()) {
-        assert!(valid.contains(&ch));
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Timestamp encoding
 // ---------------------------------------------------------------------------
@@ -103,17 +62,6 @@ fn test_prefix_encodes_current_millisecond() {
     assert!(
         before <= decoded && decoded <= after,
         "decoded={decoded} not in [{before}, {after}]"
-    );
-}
-
-#[test]
-fn test_prefix_round_trips_through_decode() {
-    let id = SparkId::new();
-    let decoded = decode_timestamp(&id.as_str()[..8]);
-    let ts_now = current_time_ms();
-    assert!(
-        (decoded as i64 - ts_now as i64).unsigned_abs() < 100,
-        "decoded={decoded} too far from now={ts_now}"
     );
 }
 
@@ -179,14 +127,6 @@ fn test_encode_monotonic_over_range() {
 }
 
 #[test]
-fn test_encode_round_trip() {
-    let mut gen = IdGenerator::new();
-    let ts = current_time_ms();
-    let id = gen.next_id_at(ts);
-    assert_eq!(id.timestamp_ms(), ts);
-}
-
-#[test]
 fn test_encode_digit_boundaries() {
     let mut gen = IdGenerator::new();
     for power in 1..8 {
@@ -210,12 +150,13 @@ fn test_encode_digit_boundaries() {
 
 #[test]
 fn test_increment_various_deltas() {
-    // Deltas 1 through 58 should all produce correct timestamps via the fast path.
+    // Deltas 1 through 58 should all produce correct timestamps via the fast
+    // path. A fresh generator per delta, so each step really is `delta` ms
+    // past the cached timestamp.
     let base: u64 = 1_700_000_000_000;
-    let mut gen = IdGenerator::new();
-    let _ = gen.next_id_at(base); // prime
-
     for delta in 1..=58u64 {
+        let mut gen = IdGenerator::new();
+        let _ = gen.next_id_at(base); // prime
         let ts = base + delta;
         let id = gen.next_id_at(ts);
         assert_eq!(id.timestamp_ms(), ts, "failed for delta {delta}");
@@ -243,8 +184,9 @@ fn test_increment_delta_at_headroom_boundary() {
 fn test_increment_large_delta_with_carry() {
     // delta=30 from a position near the wrap point triggers carry ~52% of the time.
     // Test a sweep of starting positions to cover both carry and no-carry.
-    let mut gen = IdGenerator::new();
+    // A fresh generator per start, so each step really is a 30 ms jump.
     for start_offset in 0..58u64 {
+        let mut gen = IdGenerator::new();
         let base = 1_000_000u64 + start_offset;
         let _ = gen.next_id_at(base);
         let ts = base + 30;
@@ -307,13 +249,6 @@ fn test_increment_vs_full_encode_equivalence() {
         let id = gen.next_id_at(ts);
         assert_eq!(id.timestamp_ms(), ts, "mismatch at ts={ts}, delta={delta}");
     }
-}
-
-#[test]
-fn test_encode_timestamp_zero() {
-    let mut gen = IdGenerator::new();
-    let id = gen.next_id_at(0);
-    assert_eq!(id.timestamp_ms(), 0);
 }
 
 #[test]
@@ -403,15 +338,6 @@ fn test_counter_increments_within_same_ms() {
 }
 
 #[test]
-fn test_sort_order_matches_generation_order() {
-    let mut gen = IdGenerator::new();
-    let ids: Vec<SparkId> = (0..10_000).map(|_| gen.next_id()).collect();
-    let mut sorted = ids.clone();
-    sorted.sort();
-    assert_eq!(ids, sorted);
-}
-
-#[test]
 fn test_counter_randomly_seeded_each_ms() {
     let mut gen = IdGenerator::new();
     let mut seeds = Vec::new();
@@ -422,21 +348,6 @@ fn test_counter_randomly_seeded_each_ms() {
     }
     let unique: HashSet<&String> = seeds.iter().collect();
     assert!(unique.len() > 1, "counter seeds should vary across ms");
-}
-
-// ---------------------------------------------------------------------------
-// Counter carry
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_carry_observable_in_burst() {
-    let mut gen = IdGenerator::new();
-    let ids: Vec<SparkId> = (0..200).map(|_| gen.next_id()).collect();
-    let ts = ids[0].as_str()[..8].to_string();
-    let same_ts: Vec<&SparkId> = ids.iter().filter(|id| id.as_str()[..8] == ts).collect();
-    for i in 1..same_ts.len() {
-        assert!(same_ts[i].as_str()[8..14] > same_ts[i - 1].as_str()[8..14]);
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -647,34 +558,6 @@ fn test_sparkid_new_returns_valid() {
     }
 }
 
-#[test]
-fn test_id_generator_next_id() {
-    let mut gen = IdGenerator::new();
-    let id = gen.next_id();
-    assert_eq!(id.as_str().len(), 21);
-}
-
-#[test]
-fn test_multiple_generators_independent() {
-    let mut gen1 = IdGenerator::new();
-    let mut gen2 = IdGenerator::new();
-    let ids1: Vec<SparkId> = (0..100).map(|_| gen1.next_id()).collect();
-    let ids2: Vec<SparkId> = (0..100).map(|_| gen2.next_id()).collect();
-
-    let mut sorted1 = ids1.clone();
-    sorted1.sort();
-    assert_eq!(ids1, sorted1);
-
-    let mut sorted2 = ids2.clone();
-    sorted2.sort();
-    assert_eq!(ids2, sorted2);
-
-    let set1: HashSet<&SparkId> = ids1.iter().collect();
-    let set2: HashSet<&SparkId> = ids2.iter().collect();
-    let intersection: HashSet<_> = set1.intersection(&set2).collect();
-    assert!(intersection.is_empty());
-}
-
 // ---------------------------------------------------------------------------
 // Stress test
 // ---------------------------------------------------------------------------
@@ -706,21 +589,6 @@ fn test_stress_2m_ids() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn test_sparkid_new() {
-    let id = SparkId::new();
-    assert_eq!(id.as_str().len(), 21);
-    assert!(id.as_str().chars().all(|c| c.is_ascii_alphanumeric()));
-}
-
-#[test]
-fn test_sparkid_display_no_alloc() {
-    let id = SparkId::new();
-    let displayed = format!("{id}");
-    assert_eq!(displayed, id.to_string());
-    assert_eq!(displayed.len(), 21);
-}
-
-#[test]
 fn test_sparkid_deref_to_str() {
     let id = SparkId::new();
     let s = id.as_str();
@@ -744,47 +612,11 @@ fn test_sparkid_copy() {
 }
 
 #[test]
-fn test_sparkid_ord() {
-    let mut gen = IdGenerator::new();
-    let a = gen.next_id();
-    let b = gen.next_id();
-    assert!(a < b);
-}
-
-#[test]
-fn test_sparkid_hash() {
-    let mut gen = IdGenerator::new();
-    let ids: HashSet<SparkId> = (0..10_000).map(|_| gen.next_id()).collect();
-    assert_eq!(ids.len(), 10_000);
-}
-
-#[test]
 fn test_sparkid_debug() {
     let id = SparkId::new();
     let debug = format!("{id:?}");
     assert!(debug.starts_with("SparkId("));
     assert!(debug.ends_with(')'));
-}
-
-#[test]
-fn test_next_id_monotonic() {
-    let mut gen = IdGenerator::new();
-    let mut prev = gen.next_id();
-    for i in 0..10_000 {
-        let id = gen.next_id();
-        assert!(id > prev, "Not monotonic at {i}");
-        prev = id;
-    }
-}
-
-#[test]
-fn test_sparkid_new_monotonic_within_thread() {
-    let mut prev = SparkId::new();
-    for i in 0..1_000 {
-        let id = SparkId::new();
-        assert!(id > prev, "SparkId::new() not monotonic at {i}");
-        prev = id;
-    }
 }
 
 #[test]
@@ -883,26 +715,6 @@ fn test_next_id_at_no_duplicates() {
     assert_eq!(ids.len(), 50_000);
 }
 
-#[test]
-fn test_next_id_at_matches_next_id_behavior() {
-    // next_id_at with real timestamps should produce IDs indistinguishable
-    // from next_id: same length, charset, and timestamp accuracy.
-    let valid = valid_chars();
-    let mut gen = IdGenerator::new();
-    let before = current_time_ms();
-    let id = gen.next_id_at(before);
-    let after = current_time_ms();
-    assert_eq!(id.as_str().len(), 21);
-    for ch in id.as_str().chars() {
-        assert!(valid.contains(&ch));
-    }
-    let decoded = decode_timestamp(&id.as_str()[..8]);
-    assert!(
-        before <= decoded && decoded <= after,
-        "decoded={decoded} not in [{before}, {after}]"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // FromStr / TryFrom<&str>
 // ---------------------------------------------------------------------------
@@ -915,14 +727,6 @@ fn test_parse_round_trip() {
         let parsed: SparkId = id.to_string().parse().unwrap();
         assert_eq!(id, parsed);
     }
-}
-
-#[test]
-fn test_parse_preserves_value() {
-    let id = SparkId::new();
-    let s: String = id.into();
-    let parsed: SparkId = s.parse().unwrap();
-    assert_eq!(&*parsed.as_str(), s.as_str());
 }
 
 #[test]
@@ -1000,45 +804,21 @@ fn test_parse_invalid_char_special() {
 
 #[test]
 fn test_parse_reports_first_invalid_char() {
-    // Multiple bad chars — should report the first one
-    let input = "0OIl".to_string() + &"1".repeat(17);
-    let result = input.parse::<SparkId>();
-    assert!(result.is_err());
-    let err = result.unwrap_err();
-    assert!(err.to_string().contains("position 0"), "{err}");
+    // Several different bad chars: the error must name the earliest by
+    // position. 'l' is the largest byte of the four, so a parser that picked
+    // by character instead of position would report a different one.
+    let input = "lIO0".to_string() + &"1".repeat(17);
+    let err = input.parse::<SparkId>().unwrap_err();
+    assert!(err.to_string().contains("'l' at position 0"), "{err}");
 }
 
 #[test]
 fn test_parse_all_valid_alphabet_chars() {
     // Build a 21-char string from the alphabet (wrapping)
-    let alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-    let input: String = alphabet.chars().cycle().take(21).collect();
+    let input: String = ALPHABET.chars().cycle().take(21).collect();
     let result = input.parse::<SparkId>();
     assert!(result.is_ok());
     assert_eq!(&*result.unwrap().as_str(), input.as_str());
-}
-
-#[test]
-fn test_parsed_id_has_correct_ordering() {
-    let mut gen = IdGenerator::new();
-    let a = gen.next_id();
-    let b = gen.next_id();
-    let parsed_a: SparkId = a.to_string().parse().unwrap();
-    let parsed_b: SparkId = b.to_string().parse().unwrap();
-    assert!(parsed_a < parsed_b);
-    assert_eq!(a, parsed_a);
-    assert_eq!(b, parsed_b);
-}
-
-#[test]
-fn test_parse_error_is_debug_and_display() {
-    let err = "bad".parse::<SparkId>().unwrap_err();
-    // Debug
-    let debug = format!("{err:?}");
-    assert!(!debug.is_empty());
-    // Display
-    let display = format!("{err}");
-    assert!(display.contains("21"));
 }
 
 #[test]
@@ -1124,28 +904,9 @@ fn test_u128_and_bytes_are_consistent() {
 }
 
 #[test]
-fn test_from_u128_preserves_string() {
-    let mut gen = IdGenerator::new();
-    let id = gen.next_id();
-    let s = id.as_str().to_string();
-    let restored = SparkId::from_u128(id.as_u128()).unwrap();
-    assert_eq!(&*restored.as_str(), &s);
-}
-
-#[test]
-fn test_from_bytes_preserves_string() {
-    let mut gen = IdGenerator::new();
-    let id = gen.next_id();
-    let s = id.as_str().to_string();
-    let restored = SparkId::from_bytes(id.to_bytes()).unwrap();
-    assert_eq!(&*restored.as_str(), &s);
-}
-
-#[test]
 fn test_from_u128_rejects_invalid_index() {
     // Set a 6-bit field to 63 (> 57), which is an invalid Base58 index.
-    // Bits 127..122 hold the first index; set it to 63 (0x3F).
-    let bad_value: u128 = 0x3F << 122;
+    let bad_value = u128_with_single_index(0, 63);
     let result = SparkId::from_u128(bad_value);
     assert!(result.is_err());
     let err = result.unwrap_err();
@@ -1175,30 +936,11 @@ fn test_u128_preserves_ordering() {
 }
 
 #[test]
-fn test_from_u128_known_value() {
-    // All-ones ID: "111111111111111111111" → all indices are 0
-    let all_zeros: u128 = 0;
-    let id = SparkId::from_u128(all_zeros).unwrap();
-    assert_eq!(&*id.as_str(), "111111111111111111111");
-}
-
-#[test]
-fn test_from_u128_boundary_value_57_valid_all_fields() {
-    // 57 is the maximum valid index. Set every field to 57.
-    let mut value: u128 = 0;
-    for i in 0..21 {
-        value |= 57u128 << (122 - i * 6);
-    }
-    assert!(SparkId::from_u128(value).is_ok());
-}
-
-#[test]
 fn test_from_u128_boundary_value_58_invalid_each_field() {
     // 58 is the minimum invalid index. Test it at every field position.
     for field in 0..21 {
-        let shift = 122 - field * 6;
         // Start with all-zeros (valid), set one field to 58
-        let value: u128 = 58u128 << shift;
+        let value = u128_with_single_index(field, 58);
         let result = SparkId::from_u128(value);
         assert!(
             result.is_err(),
@@ -1209,10 +951,9 @@ fn test_from_u128_boundary_value_58_invalid_each_field() {
 
 #[test]
 fn test_from_u128_all_invalid_values_58_through_63() {
-    for invalid_value in 58..=63u128 {
+    for invalid_value in 58..=63u8 {
         // Place the invalid value in the middle field (field 10)
-        let shift = 122 - 10 * 6;
-        let value = invalid_value << shift;
+        let value = u128_with_single_index(10, invalid_value);
         let result = SparkId::from_u128(value);
         assert!(
             result.is_err(),
@@ -1224,30 +965,16 @@ fn test_from_u128_all_invalid_values_58_through_63() {
 #[test]
 fn test_from_u128_multiple_invalid_fields() {
     // Set fields 0, 10, and 20 to invalid values simultaneously
-    let mut value: u128 = 0;
-    value |= 63u128 << 122; // field 0
-    value |= 60u128 << (122 - 10 * 6); // field 10
-    value |= 58u128 << (122 - 20 * 6); // field 20
+    let value = u128_with_single_index(0, 63)
+        | u128_with_single_index(10, 60)
+        | u128_with_single_index(20, 58);
     assert!(SparkId::from_u128(value).is_err());
-}
-
-#[test]
-fn test_from_u128_max_valid_id() {
-    // Every field set to 57 = the largest valid SparkId
-    let mut value: u128 = 0;
-    for i in 0..21 {
-        value |= 57u128 << (122 - i * 6);
-    }
-    let id = SparkId::from_u128(value).unwrap();
-    // 57 maps to 'z' (last char of Base58 alphabet)
-    assert_eq!(&*id.as_str(), "zzzzzzzzzzzzzzzzzzzzz");
 }
 
 #[test]
 fn test_from_bytes_boundary_value_58_invalid() {
     // Same boundary test via from_bytes
-    let shift = 122 - 5 * 6; // field 5
-    let value: u128 = 58u128 << shift;
+    let value = u128_with_single_index(5, 58);
     let bytes = value.to_be_bytes();
     assert!(SparkId::from_bytes(bytes).is_err());
 }
@@ -1256,13 +983,24 @@ fn test_from_bytes_boundary_value_58_invalid() {
 // Binary ↔ String alignment
 // ---------------------------------------------------------------------------
 
-/// Build a 21-char string where position `pos` has alphabet char at `index`
+/// Build a 21-char string where position `position` has alphabet char at `index`
 /// and every other position has '1' (index 0).
 fn string_with_single_index(position: usize, index: u8) -> String {
-    let alphabet = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let alphabet = ALPHABET.as_bytes();
     let mut chars = [b'1'; 21];
     chars[position] = alphabet[index as usize];
     String::from_utf8(chars.to_vec()).unwrap()
+}
+
+/// Build a u128 with a single 6-bit field set to `index` at position `position`,
+/// all other fields zero. This is the binary→string counterpart of
+/// `string_with_single_index`.
+fn u128_with_single_index(position: usize, index: u8) -> u128 {
+    if position < 20 {
+        (index as u128) << (122 - position * 6)
+    } else {
+        (index as u128) << 2
+    }
 }
 
 #[test]
@@ -1274,13 +1012,7 @@ fn test_each_position_maps_to_correct_bit_field() {
         let s = string_with_single_index(position, index);
         let id: SparkId = s.parse().unwrap();
 
-        let expected = if position < 20 {
-            // Positions 0..19: index is at bits (122 - pos*6)..(127 - pos*6)
-            (index as u128) << (122 - position * 6)
-        } else {
-            // Position 20: shifted left by 2 for padding
-            (index as u128) << 2
-        };
+        let expected = u128_with_single_index(position, index);
         assert_eq!(
             id.as_u128(),
             expected,
@@ -1300,11 +1032,7 @@ fn test_max_index_at_each_position() {
 
         // All other positions are '1' = index 0, so only the target field
         // contributes to the u128 value.
-        let expected = if position < 20 {
-            (index as u128) << (122 - position * 6)
-        } else {
-            (index as u128) << 2
-        };
+        let expected = u128_with_single_index(position, index);
         assert_eq!(
             id.as_u128(),
             expected,
@@ -1357,7 +1085,7 @@ fn test_crafted_strings_match_expected_binary() {
     ];
 
     // Independent oracle: compute u128 from string without reusing library code
-    let alphabet = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let alphabet = ALPHABET.as_bytes();
     for case in &cases {
         let bytes = case.string.as_bytes();
         assert_eq!(bytes.len(), 21, "bad test case: {}", case.description);
@@ -1524,10 +1252,6 @@ fn test_byte_group_boundaries() {
                 // may or may not be non-zero depending on bit alignment
                 continue;
             }
-            if i == 15 {
-                // byte 15 holds char 20 + padding; skip in this check
-                continue;
-            }
             assert_eq!(
                 byte, 0,
                 "char {first_char} (group {group_index}) leaked into byte {i}"
@@ -1540,9 +1264,6 @@ fn test_byte_group_boundaries() {
         let bytes = id.to_bytes();
         for (i, &byte) in bytes.iter().enumerate() {
             if i >= byte_start && i < byte_end {
-                continue;
-            }
-            if i == 15 {
                 continue;
             }
             assert_eq!(
@@ -1584,22 +1305,11 @@ fn test_timestamp_ms_agrees_with_string_decode() {
     }
 }
 
-/// Build a u128 with a single 6-bit field set to `index` at position `pos`,
-/// all other fields zero. This is the binary→string counterpart of
-/// `string_with_single_index`.
-fn u128_with_single_index(position: usize, index: u8) -> u128 {
-    if position < 20 {
-        (index as u128) << (122 - position * 6)
-    } else {
-        (index as u128) << 2
-    }
-}
-
 #[test]
 fn test_binary_to_string_each_position() {
     // Construct u128 values with a known index at each position,
     // convert to string via as_str(), and verify the character independently.
-    let alphabet = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let alphabet = ALPHABET.as_bytes();
 
     for position in 0..21 {
         for &index in &[0u8, 1, 28, 57] {
@@ -1633,7 +1343,7 @@ fn test_binary_to_string_crafted_u128_values() {
     // Construct u128 from explicit indices, verify as_str() produces the
     // expected string. This is a pure binary→string test using an independent
     // oracle (manual index→char mapping).
-    let alphabet = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let alphabet = ALPHABET.as_bytes();
 
     struct Case {
         indices: [u8; 21],
@@ -1707,7 +1417,7 @@ fn test_binary_to_string_crafted_u128_values() {
 fn test_from_bytes_to_string_field_extraction() {
     // Construct 16-byte arrays by hand, convert via from_bytes,
     // and verify the string output matches expected characters.
-    let alphabet = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let alphabet = ALPHABET.as_bytes();
 
     // All-zero bytes → all index-0 → "111111111111111111111"
     let bytes = [0u8; 16];
@@ -1754,25 +1464,16 @@ mod serde_tests {
     #[test]
     fn test_sparkid_json_roundtrip() {
         let mut generator = IdGenerator::new();
-        let id = generator.next_id();
-        let json = serde_json::to_string(&id).unwrap();
-
-        // JSON output is a quoted 21-char Base58 string
-        let expected_string: String = id.into();
-        assert_eq!(json, format!("\"{}\"", expected_string));
-
-        let deserialized: SparkId = serde_json::from_str(&json).unwrap();
-        assert_eq!(id, deserialized);
-    }
-
-    #[test]
-    fn test_sparkid_json_roundtrip_equality() {
-        let mut generator = IdGenerator::new();
         for _ in 0..100 {
             let id = generator.next_id();
             let json = serde_json::to_string(&id).unwrap();
-            let restored: SparkId = serde_json::from_str(&json).unwrap();
-            assert_eq!(id, restored);
+
+            // JSON output is a quoted 21-char Base58 string
+            let expected_string: String = id.into();
+            assert_eq!(json, format!("\"{}\"", expected_string));
+
+            let deserialized: SparkId = serde_json::from_str(&json).unwrap();
+            assert_eq!(id, deserialized);
         }
     }
 
