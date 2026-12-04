@@ -41,6 +41,9 @@ const RAW_BATCH_SIZE: usize = RANDOM_BATCH_SIZE / CANDIDATES_PER_CHUNK * RAW_BYT
 // number of chunks.
 const _: () = assert!(RAW_BITS_PER_CHUNK % BITS_PER_CANDIDATE == 0);
 const _: () = assert!(RANDOM_BATCH_SIZE % CANDIDATES_PER_CHUNK == 0);
+// After a refill, generate_at() reads RANDOM_CHAR_COUNT indices from position 0
+// unchecked; the buffer must be at least that long.
+const _: () = assert!(RANDOM_BATCH_SIZE >= RANDOM_CHAR_COUNT);
 
 // Index-space constants (indices 0-57 into the Base58 alphabet)
 const FIRST_INDEX: u8 = 0;
@@ -456,6 +459,28 @@ impl From<SparkId> for String {
     }
 }
 
+/// View `input` as exactly `ID_LENGTH` bytes, or report its length as invalid.
+#[inline(always)]
+fn id_bytes(input: &str) -> Result<&[u8; ID_LENGTH], ParseSparkIdError> {
+    let bytes = input.as_bytes();
+    bytes.try_into().map_err(|_| ParseSparkIdError {
+        kind: ParseErrorKind::InvalidLength(bytes.len()),
+    })
+}
+
+/// Decode one ID character to its Base58 index, or report it as invalid at
+/// `position`.
+#[inline(always)]
+fn decode_char(byte: u8, position: usize) -> Result<u8, ParseSparkIdError> {
+    let index = DECODE[byte as usize];
+    if index == INVALID_INDEX {
+        return Err(ParseSparkIdError {
+            kind: ParseErrorKind::InvalidChar { byte, position },
+        });
+    }
+    Ok(index)
+}
+
 impl FromStr for SparkId {
     type Err = ParseSparkIdError;
 
@@ -475,36 +500,14 @@ impl FromStr for SparkId {
     /// assert_eq!(id, parsed);
     /// ```
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let bytes = s.as_bytes();
-        if bytes.len() != ID_LENGTH {
-            return Err(ParseSparkIdError {
-                kind: ParseErrorKind::InvalidLength(bytes.len()),
-            });
-        }
+        let bytes = id_bytes(s)?;
+        let last_position = ID_LENGTH - 1;
         let mut value: u128 = 0;
-        let mut position = 0;
-        while position < 20 {
-            let index = DECODE[bytes[position] as usize];
-            if index == INVALID_INDEX {
-                return Err(ParseSparkIdError {
-                    kind: ParseErrorKind::InvalidChar {
-                        byte: bytes[position],
-                        position,
-                    },
-                });
-            }
-            value = (value << 6) | index as u128;
-            position += 1;
+        for (position, &byte) in bytes[..last_position].iter().enumerate() {
+            value = (value << 6) | decode_char(byte, position)? as u128;
         }
-        let index = DECODE[bytes[20] as usize];
-        if index == INVALID_INDEX {
-            return Err(ParseSparkIdError {
-                kind: ParseErrorKind::InvalidChar {
-                    byte: bytes[20],
-                    position: 20,
-                },
-            });
-        }
+        // Last index + 2 padding bits
+        let index = decode_char(bytes[last_position], last_position)?;
         value = (value << 8) | (index as u128) << 2;
         Ok(SparkId(value))
     }
@@ -538,20 +541,11 @@ impl FromStr for SparkIdStr {
     /// assert_eq!(id_str, parsed);
     /// ```
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let bytes = s.as_bytes();
-        if bytes.len() != ID_LENGTH {
-            return Err(ParseSparkIdError {
-                kind: ParseErrorKind::InvalidLength(bytes.len()),
-            });
-        }
+        let bytes = id_bytes(s)?;
         for (position, &byte) in bytes.iter().enumerate() {
-            if DECODE[byte as usize] == INVALID_INDEX {
-                return Err(ParseSparkIdError {
-                    kind: ParseErrorKind::InvalidChar { byte, position },
-                });
-            }
+            decode_char(byte, position)?;
         }
-        Ok(SparkIdStr(bytes.try_into().unwrap()))
+        Ok(SparkIdStr(*bytes))
     }
 }
 
@@ -736,14 +730,7 @@ impl IdGenerator {
     #[cfg(feature = "std")]
     #[inline]
     pub fn next_id(&mut self) -> SparkId {
-        let random_position = self.prepare_next(self.current_time_ms());
-        // SAFETY: advance() guarantees random_position + RANDOM_CHAR_COUNT <= random_count,
-        // and random_count <= random_buffer.len() (RANDOM_BATCH_SIZE).
-        let random = unsafe {
-            self.random_buffer
-                .get_unchecked(random_position..random_position + RANDOM_CHAR_COUNT)
-        };
-        SparkId(self.cached_prefix | pack_suffix(self.counter_tail, random))
+        self.generate_at(self.current_time_ms())
     }
 
     /// Generates a unique, time-sortable, 21-char Base58 ID using the given
@@ -765,34 +752,27 @@ impl IdGenerator {
     /// ```
     #[inline]
     pub fn next_id_at(&mut self, timestamp_ms: u64) -> SparkId {
-        let random_position = self.prepare_next(timestamp_ms);
-        // SAFETY: advance() guarantees random_position + RANDOM_CHAR_COUNT <= random_count,
-        // and random_count <= random_buffer.len() (RANDOM_BATCH_SIZE).
-        let random = unsafe {
-            self.random_buffer
-                .get_unchecked(random_position..random_position + RANDOM_CHAR_COUNT)
-        };
-        SparkId(self.cached_prefix | pack_suffix(self.counter_tail, random))
+        self.generate_at(timestamp_ms)
     }
 
-    /// Advance internal state for the next ID. Returns the random buffer
-    /// position for the 7 random tail indices.
+    /// Advance internal state for the next ID at `timestamp_ms` and build it.
+    /// Shared body of `next_id` and `next_id_at`.
     #[inline(always)]
-    fn prepare_next(&mut self, timestamp: u64) -> usize {
-        if timestamp > self.timestamp_cache_ms || !self.counter_seeded {
-            let delta = timestamp - self.timestamp_cache_ms;
+    fn generate_at(&mut self, timestamp_ms: u64) -> SparkId {
+        if timestamp_ms > self.timestamp_cache_ms || !self.counter_seeded {
+            let delta = timestamp_ms - self.timestamp_cache_ms;
             if delta <= BASE {
                 // Fast path: increment the packed timestamp directly,
                 // avoiding 8 divisions by 58.
                 self.increment_encoded_timestamp(delta);
             } else {
                 // Large jump (including a first call above 58): full re-encode.
-                self.encode_timestamp(timestamp);
+                self.encode_timestamp(timestamp_ms);
             }
             // Commit only after the encoders have range-checked: if they
             // panic, the generator must be left untouched so a retry with
             // the same input panics again instead of emitting a stale ID.
-            self.timestamp_cache_ms = timestamp;
+            self.timestamp_cache_ms = timestamp_ms;
             self.seed_counter();
         } else {
             // Same millisecond (or clock went backward): increment counter tail.
@@ -809,7 +789,16 @@ impl IdGenerator {
         }
         let position = self.random_position;
         self.random_position = position + RANDOM_CHAR_COUNT;
-        position
+        // SAFETY: position + RANDOM_CHAR_COUNT <= random_buffer.len(). If the
+        // check above passed without a refill, it is <= random_count, which
+        // refill_random() never sets above random_buffer.len(). If it
+        // refilled, position is 0 and random_buffer.len() is
+        // RANDOM_BATCH_SIZE (>= RANDOM_CHAR_COUNT).
+        let random = unsafe {
+            self.random_buffer
+                .get_unchecked(position..position + RANDOM_CHAR_COUNT)
+        };
+        SparkId(self.cached_prefix | pack_suffix(self.counter_tail, random))
     }
 
     #[cfg(feature = "std")]
